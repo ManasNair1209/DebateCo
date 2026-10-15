@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DebateCo - Autonomous Dialectic AI Platform</title>
+  <meta name="description" content="DebateCo is an autonomous multi-agent intelligence platform for structured dialectic debate, rigorous evidence adjudication, and comprehensive scoring.">
+
+  <!-- Favicon / Logo -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%234f46e5'><path d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'/></svg>">
+
+  <!-- Google Fonts: Plus Jakarta Sans, Inter, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  
+  <!-- Material Symbols Outlined -->
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+
+  <!-- Tailwind CDN for high-fidelity Stitch compatibility -->
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+            heading: ['"Plus Jakarta Sans"', 'sans-serif']
+          },
+          colors: {
+            primary: {
+              DEFAULT: '#4f46e5',
+              hover: '#4338ca',
+              light: '#eff6ff',
+              border: '#bfdbfe'
+            },
+            agentPro: {
+              DEFAULT: '#2563eb',
+              light: '#eff6ff',
+              border: '#bfdbfe',
+              hover: '#1d4ed8'
+            },
+            agentCon: {
+              DEFAULT: '#059669',
+              light: '#ecfdf5',
+              border: '#a7f3d0',
+              hover: '#047857'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <link rel="stylesheet" href="/src/styles.css">
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-blue-100 selection:text-blue-900 font-sans">
+
+  <!-- ========================================================================
+       TOP GLOBAL HEADER
+       ======================================================================== -->
+  <header class="fixed top-0 left-0 right-0 h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 z-40 px-4 sm:px-6 md:px-8 flex items-center justify-between shadow-[0_1px_4px_rgba(0,0,0,0.03)] no-print">
+    <!-- Brand Identity -->
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-primary flex items-center justify-center text-white shadow-xs">
+        <span class="material-symbols-outlined text-[22px]">balance</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xl font-bold tracking-tight text-slate-900">DebateCo</span>
+        <span class="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-slate-100 text-slate-600 border border-slate-200">v2.4 Arena</span>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="hidden md:flex items-center gap-1.5 bg-slate-50 p-1 rounded-xl border border-slate-200 text-sm">
+      <button data-nav-target="arena" class="px-3 py-1 rounded-lg transition-colors bg-white text-blue-600 font-semibold shadow-xs">
+        Arena
+      </button>
+      <button data-nav-target="evidence-matrix" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">
+        Evidence Matrix
+      </button>
+      <button data-nav-target="scorecard" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">
+        Scorecard
+      </button>
+      <button data-nav-target="archive" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">
+        Presets
+      </button>
+    </nav>
+
+    <!-- Header Actions & Profile -->
+    <div class="flex items-center gap-3">
+      <!-- Round Counter Pill -->
+      <div class="hidden sm:flex items-center gap-1.5 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full text-xs font-mono font-semibold text-slate-700">
+        <span class="material-symbols-outlined text-[15px] text-blue-600">timelapse</span>
+        <span id="header-round-pill">Round 1 of 6</span>
+      </div>
+
+      <!-- Quick Setup Button -->
+      <button id="btn-header-config" type="button" class="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors" title="Debate Configuration">
+        <span class="material-symbols-outlined text-[20px]">tune</span>
+      </button>
+
+      <!-- Speech TTS Audio Button -->
+      <button id="btn-tts-toggle" type="button" class="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors flex items-center gap-1" title="Toggle Audio Narration">
+        <span class="material-symbols-outlined text-[20px]" id="icon-tts">volume_off</span>
+      </button>
+
+      <!-- User Account Profile -->
+      <div class="flex items-center gap-2.5 pl-2 border-l border-slate-200">
+        <div class="hidden lg:flex flex-col text-right leading-tight">
+          <span class="text-xs font-bold text-slate-900 user-name-text">Alex Morgan</span>
+          <span class="text-[10px] text-slate-500 font-mono">Moderator</span>
+        </div>
+        <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-xs user-avatar-initials">
+          AM
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================================
+       VIEW 1: AUTHENTICATION / SIGN IN (SCREEN 1)
+       ======================================================================== -->
+  <section id="view-auth" class="app-view w-full min-h-screen flex items-center justify-center pt-16 px-4">
+    <!-- Blurred Background Workspace Mock -->
+    <div class="fixed inset-0 w-full h-full overflow-hidden select-none pointer-events-none filter blur-sm scale-[1.02] opacity-40 bg-slate-100 flex flex-col z-0">
+      <div class="h-16 border-b border-slate-200 bg-white px-8 flex items-center justify-between">
+        <div class="h-6 w-32 bg-slate-300 rounded"></div>
+        <div class="h-6 w-48 bg-slate-200 rounded"></div>
+      </div>
+      <div class="p-8 grid grid-cols-12 gap-6">
+        <div class="col-span-7 h-96 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+          <div class="h-4 w-48 bg-slate-200 rounded"></div>
+          <div class="h-20 bg-slate-100 rounded"></div>
+          <div class="h-20 bg-slate-100 rounded"></div>
+        </div>
+        <div class="col-span-5 h-96 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+          <div class="h-4 w-36 bg-slate-200 rounded"></div>
+          <div class="h-16 bg-slate-100 rounded"></div>
+          <div class="h-16 bg-slate-100 rounded"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Centered Modal Authentication Card -->
+    <div class="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-8 flex flex-col items-center text-center overflow-hidden z-10 transition-all">
+      <!-- Top Accent Line -->
+      <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-emerald-500 via-blue-600 to-indigo-600"></div>
+
+      <!-- Identity -->
+      <div class="w-14 h-14 rounded-2xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20 mb-4 mt-2">
+        <span class="material-symbols-outlined text-[32px]">balance</span>
+      </div>
+      <h1 class="text-2xl font-bold tracking-tight text-slate-900">DebateCo</h1>
+      <p class="text-xs text-slate-500 font-mono font-medium mt-1 mb-6">Autonomous Multi-Agent Intelligence</p>
+
+      <div class="mb-6">
+        <h2 class="text-lg font-bold text-slate-900">Authenticate Session</h2>
+        <p class="text-sm text-slate-600 mt-1 max-w-xs">
+          Sign in to access the dialectic arena, configure topics, and generate adjudicated dossiers.
+        </p>
+      </div>
+
+      <!-- Primary Action: Google Sign-In -->
+      <button id="googleSignInBtn" type="button" class="group relative w-full flex items-center justify-center gap-3 py-3 px-5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-800 transition-all border border-slate-200 shadow-xs hover:shadow-sm font-semibold text-sm active:scale-[0.99] mb-3">
+        <!-- Google G SVG -->
+        <svg class="w-5 h-5 flex-shrink-0 transition-transform group-hover:scale-105" viewBox="0 0 24 24">
+          <path d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.65v3.03h3.88c2.28-2.1 3.66-5.2 3.66-9.12z" fill="#4285F4"/>
+          <path d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.03c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.28v3.13C3.26 21.36 7.33 24 12 24z" fill="#34A853"/>
+          <path d="M5.28 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.58H1.28C.46 8.2.0 10.04.0 12s.46 3.8 1.28 5.42l4-3.13z" fill="#FBBC05"/>
+          <path d="M12 4.77c1.76 0 3.35.61 4.59 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0 7.33 0 3.26 2.64 1.28 6.58l4 3.13c.95-2.83 3.6-4.94 6.72-4.94z" fill="#EA4335"/>
+        </svg>
+        <span>Continue with Google</span>
+        <span class="material-symbols-outlined text-slate-400 text-sm ml-auto group-hover:translate-x-0.5 group-hover:text-blue-600 transition-all">arrow_forward</span>
+      </button>
+
+      <!-- Guest Access -->
+      <button id="guestSignInBtn" type="button" class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors">
+        Enter as Guest Moderator (Alex Morgan)
+      </button>
+
+      <!-- Security Note -->
+      <div class="flex items-center justify-center gap-1.5 text-xs text-slate-400 border-t border-slate-100 pt-4 mt-4 w-full">
+        <span class="material-symbols-outlined text-[15px] text-emerald-600">lock</span>
+        <span>Secure OAuth 2.0 handshake via Google Identity</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       VIEW 2: LIVE DUAL-PANEL DEBATE INTERFACE (SCREEN 3)
+       ======================================================================== -->
+  <main id="view-arena" class="app-view active-view w-full pt-16 pb-24 flex-1 flex flex-col">
+    <!-- Subheader Resolution Banner -->
+    <section class="w-full bg-white border-b border-slate-200 py-3.5 px-4 sm:px-6 md:px-8">
+      <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400 font-mono shrink-0">Topic:</span>
+          <h1 id="banner-topic-title" class="text-sm sm:text-base md:text-lg font-bold text-slate-900 truncate">
+            “Resolved: Universal Basic Income is essential to mitigate AI-driven economic displacement”
+          </h1>
+        </div>
+
+        <!-- Session Status -->
+        <div class="flex items-center gap-2 shrink-0">
+          <span id="banner-status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span id="banner-status-text" class="text-xs sm:text-sm font-semibold text-slate-700">Session in progress</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Two-Panel Arena Layout -->
+    <div class="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start flex-1">
+      
+      <!-- LEFT PANEL: Conversation Stream & Dialectic Turns (7 Columns) -->
+      <section class="lg:col-span-7 flex flex-col gap-4 border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs bg-white">
+        <!-- Panel Header -->
+        <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-blue-600">forum</span>
+            <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider font-mono">Conversation Stream</h2>
+          </div>
+          <div class="flex items-center gap-4 text-xs font-semibold">
+            <span class="flex items-center gap-1.5 text-blue-700">
+              <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+              Agent Pro (Affirmative)
+            </span>
+            <span class="flex items-center gap-1.5 text-emerald-700">
+              <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+              Agent Con (Negative)
+            </span>
+          </div>
+        </div>
+
+        <!-- Turn Thread -->
+        <div id="chat-thread" class="flex flex-col gap-5 max-h-[calc(100vh-330px)] min-h-[380px] overflow-y-auto pr-1" style="scroll-behavior: smooth;">
+          <!-- Turns dynamically populated via app.js -->
+        </div>
+
+        <!-- Moderator Intervention / POI Bar -->
+        <form id="poi-form" class="pt-3 border-t border-slate-100 flex items-center gap-2">
+          <div class="relative flex-1">
+            <span class="material-symbols-outlined absolute left-3 top-2.5 text-slate-400 text-[18px]">record_voice_over</span>
+            <input id="poi-input" type="text" placeholder="Inject Point of Information (POI) or Moderator question..." class="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-sans">
+          </div>
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center gap-1 shadow-xs transition-colors shrink-0">
+            <span>Intervene</span>
+            <span class="material-symbols-outlined text-[16px]">send</span>
+          </button>
+        </form>
+      </section>
+
+      <!-- RIGHT PANEL: Evidence Matrix, References & Live Telemetry (5 Columns) -->
+      <section id="references-panel" class="lg:col-span-5 flex flex-col gap-5 lg:sticky lg:top-24">
+        
+        <!-- Telemetry Meters Card -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+          <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-indigo-600">analytics</span>
+              <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider font-mono">Dialectic Telemetry</h3>
+            </div>
+            <span class="text-[11px] font-mono font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+              Active Synthesis
+            </span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3 pt-3 text-center">
+            <div class="bg-slate-50 border border-slate-100 p-2.5 rounded-xl">
+              <span class="block text-[11px] font-mono text-slate-500 uppercase">Logos Index</span>
+              <span id="telemetry-logos" class="text-xl font-extrabold text-blue-600 font-mono">91.4</span>
+            </div>
+            <div class="bg-slate-50 border border-slate-100 p-2.5 rounded-xl">
+              <span class="block text-[11px] font-mono text-slate-500 uppercase">Refutation</span>
+              <span id="telemetry-refutation" class="text-xl font-extrabold text-emerald-600 font-mono">87.2</span>
+            </div>
+            <div class="bg-slate-50 border border-slate-100 p-2.5 rounded-xl">
+              <span class="block text-[11px] font-mono text-slate-500 uppercase">Citations</span>
+              <span id="telemetry-citations" class="text-xl font-extrabold text-slate-900 font-mono">6</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Verified Citations & References -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col gap-4">
+          <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-emerald-600">fact_check</span>
+              <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider font-mono">Verified References</h3>
+            </div>
+            <span id="references-count-badge" class="text-xs font-medium text-slate-500 font-mono">6 Citations</span>
+          </div>
+
+          <div id="references-list" class="flex flex-col gap-3.5 max-h-[calc(100vh-460px)] min-h-[260px] overflow-y-auto pr-1">
+            <!-- Rendered by app.js -->
+          </div>
+        </div>
+
+      </section>
+    </div>
+  </main>
+
+  <!-- ========================================================================
+       STICKY BOTTOM CONTROLS BAR (SCREEN 3 BOTTOM)
+       ======================================================================== -->
+  <footer id="bottom-controls" class="fixed bottom-0 left-0 right-0 h-18 bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 px-4 sm:px-6 md:px-8 py-3 shadow-[0_-2px_10px_rgba(0,0,0,0.04)] no-print">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+      <!-- Status -->
+      <div class="flex items-center gap-2.5">
+        <span id="bottom-status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+        <span id="bottom-status-text" class="text-xs sm:text-sm font-semibold text-slate-700">Session in progress</span>
+      </div>
+
+      <!-- Control Action Buttons -->
+      <div class="flex items-center gap-2.5 flex-wrap justify-end">
+        <!-- Speed Toggle -->
+        <button id="btn-speed-toggle" type="button" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-mono font-semibold transition-colors shadow-xs">
+          1x Speed
+        </button>
+
+        <!-- Step Next Turn -->
+        <button id="btn-step-next" type="button" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors shadow-xs" title="Force Advance Turn">
+          <span class="material-symbols-outlined text-[16px]">skip_next</span>
+          <span>Next</span>
+        </button>
+
+        <!-- Pause / Resume -->
+        <button id="btn-pause-play" type="button" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold transition-colors shadow-xs">
+          <span class="material-symbols-outlined text-[18px]" id="icon-pause-play">pause</span>
+          <span id="text-pause-play">Pause</span>
+        </button>
+
+        <!-- End Debate -->
+        <button id="btn-end" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-slate-700 text-xs sm:text-sm font-semibold transition-colors shadow-xs">
+          <span class="material-symbols-outlined text-[18px]">stop_circle</span>
+          <span>End</span>
+        </button>
+
+        <!-- Generate Report (Primary) -->
+        <button id="btn-report" type="button" class="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold transition-all shadow-sm hover:shadow active:scale-[0.98]">
+          <span class="material-symbols-outlined text-[18px]">description</span>
+          <span>Generate Report</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ========================================================================
+       MODAL 1: SESSION CONFIGURATION MODAL (SCREEN 2)
+       ======================================================================== -->
+  <div id="modal-config" class="fixed inset-0 z-50 hidden items-center justify-center px-4 py-6 overflow-y-auto bg-slate-900/40 backdrop-blur-md">
+    <div class="w-full max-w-2xl bg-white rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-6 my-auto relative border border-slate-200 animate-in fade-in zoom-in-95 duration-200" role="dialog">
+      <!-- Modal Header -->
+      <div class="flex items-start justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200 shadow-xs">
+            <span class="material-symbols-outlined text-[26px]">tune</span>
+          </div>
+          <div>
+            <h2 class="text-xl font-bold text-slate-900 tracking-tight">Configure Dialectic Matrix</h2>
+            <p class="text-xs text-slate-500 font-mono">Autonomous Argumentation & Adjudication Engine</p>
+          </div>
+        </div>
+        <button id="close-config-btn" type="button" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <!-- Config Form -->
+      <form class="flex flex-col gap-5" onsubmit="event.preventDefault();">
+        
+        <!-- 1. Google Gemini API Key -->
+        <div class="bg-slate-50 border border-slate-200/80 p-4 rounded-xl flex flex-col gap-2.5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <label for="gemini-key" class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <span>1. Google Gemini API Key</span>
+              <span class="text-xs font-mono font-normal text-slate-400">(Optional for Live AI Generation)</span>
+            </label>
+            <span id="key-status-badge" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono text-[11px] font-semibold border border-slate-200">
+              <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+              <span>Ready</span>
+            </span>
+          </div>
+
+          <div class="relative flex items-center">
+            <div class="absolute left-3 flex items-center pointer-events-none text-slate-400">
+              <span class="material-symbols-outlined text-[18px]">key</span>
+            </div>
+            <input id="gemini-key" type="password" placeholder="Paste Gemini API key (AIzaSy...)" value="" class="w-full pl-9 pr-24 py-2 bg-white text-slate-900 text-sm rounded-lg border border-slate-200 shadow-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono">
+            
+            <div class="absolute right-1.5 flex items-center gap-1">
+              <button id="toggle-mask-btn" type="button" class="p-1 rounded text-slate-400 hover:text-slate-600 transition-colors">
+                <span id="mask-icon" class="material-symbols-outlined text-[18px]">visibility</span>
+              </button>
+              <button id="test-key-btn" type="button" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold shadow-xs transition-colors">
+                Test Key
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center justify-between text-xs text-slate-500 px-0.5">
+            <span class="flex items-center gap-1">
+              <span class="material-symbols-outlined text-[14px] text-blue-600">verified_user</span>
+              Powers live dynamic responses via Google AI Studio. Leave blank to use built-in dialectic trees.
+            </span>
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline font-semibold">Get key →</a>
+          </div>
+        </div>
+
+        <!-- 2. Debate Topic Resolution -->
+        <div class="bg-slate-50 border border-slate-200/80 p-4 rounded-xl flex flex-col gap-2.5">
+          <label for="debate-topic" class="text-sm font-bold text-slate-900 flex items-center gap-1">
+            <span>2. Resolution / Debate Topic</span>
+            <span class="text-rose-500 font-bold">*</span>
+          </label>
+          <textarea id="debate-topic" rows="2" class="w-full p-3 bg-white text-slate-900 text-sm font-medium rounded-lg border border-slate-200 shadow-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all resize-none leading-relaxed" placeholder="Enter resolution motion..."></textarea>
+          
+          <!-- Suggestion Preset Chips -->
+          <div>
+            <span class="text-[11px] font-mono uppercase text-slate-400 block mb-1.5">Preset High-Stakes Motions:</span>
+            <div id="preset-chips-container" class="flex flex-wrap gap-2">
+              <!-- Rendered via app.js -->
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Discourse Length & Rounds -->
+        <div class="bg-slate-50 border border-slate-200/80 p-4 rounded-xl flex items-center justify-between flex-wrap gap-4">
+          <div>
+            <label class="text-sm font-bold text-slate-900 block">3. Discourse Length & Rounds</label>
+            <span class="text-xs text-slate-500">Configure dialectic turns (min: 2, max: 20)</span>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span id="estimated-time" class="text-xs font-mono font-medium text-slate-500">~12 min execution</span>
+            <div class="flex items-center gap-1 bg-white border border-slate-200 px-2 py-1 rounded-xl shadow-xs">
+              <button id="rounds-minus-btn" type="button" class="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors active:scale-95">
+                <span class="material-symbols-outlined text-[16px]">remove</span>
+              </button>
+              <div class="flex items-baseline px-2 min-w-[50px] justify-center">
+                <span id="rounds-value-display" class="text-base font-bold text-blue-600 font-mono">6</span>
+                <span class="text-[11px] text-slate-400 font-mono ml-0.5">Rds</span>
+              </div>
+              <button id="rounds-plus-btn" type="button" class="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors active:scale-95">
+                <span class="material-symbols-outlined text-[16px]">add</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Footer -->
+        <div class="flex items-center justify-end gap-3 pt-2">
+          <button id="launch-session-btn" type="button" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 group active:scale-[0.99]">
+            <span>Launch Dialectic Session</span>
+            <span class="material-symbols-outlined text-[18px] group-hover:translate-x-1 transition-transform">arrow_forward</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 2: DEBATE SUMMARY REPORT MODAL (SCREEN 3 POPUP)
+       ======================================================================== -->
+  <div id="modal-report-summary" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl flex flex-col gap-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-900">Debate Summary Report</h3>
+        <button type="button" onclick="window.debateCoApp.closeReportSummaryModal()" class="text-slate-400 hover:text-slate-600 rounded-lg p-1">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+      <p class="text-sm text-slate-600">
+        Review generated analysis and adjudication verdict for the completed debate session.
+      </p>
+      <div class="bg-slate-50 p-4 rounded-xl border border-slate-100 flex flex-col gap-2.5 text-xs sm:text-sm text-slate-700 font-mono">
+        <div class="flex justify-between">
+          <span>Total Turns Recorded:</span>
+          <span id="summary-turns-count" class="font-bold text-slate-900">6 Rounds</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Verified Citations Cited:</span>
+          <span id="summary-citations-count" class="font-bold text-slate-900">6 Papers</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Participating Agents:</span>
+          <span class="font-bold text-slate-900">Agent Pro, Agent Con</span>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-3 pt-2">
+        <button type="button" onclick="window.debateCoApp.closeReportSummaryModal()" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors">
+          Dismiss
+        </button>
+        <button type="button" onclick="window.debateCoApp.openReportView()" class="px-5 py-2 rounded-xl text-xs sm:text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm">
+          <span class="material-symbols-outlined text-[18px]">assignment</span>
+          <span>View Full Dossier</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       VIEW 3: SCORED PDF REPORT & ADJUDICATION DOSSIER (SCREEN 4)
+       ======================================================================== -->
+  <main id="view-report" class="app-view w-full pt-20 pb-16 px-4 sm:px-6 flex-1 min-h-screen">
+    <div class="max-w-4xl mx-auto flex flex-col gap-6">
+      
+      <!-- Top Action Bar (No Print) -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3 no-print action-bar-print-hide">
+        <div class="flex items-center gap-2.5 text-slate-700">
+          <span class="material-symbols-outlined text-blue-600 text-[22px]">verified</span>
+          <span class="text-sm font-semibold text-slate-800">Official Adjudication Dossier</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="btnBackToArena" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors">
+            <span class="material-symbols-outlined text-[16px]">arrow_back</span>
+            <span>Arena</span>
+          </button>
+          <button id="btnNewDebate" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors">
+            <span class="material-symbols-outlined text-[16px]">add</span>
+            <span>New Debate</span>
+          </button>
+          <button id="btnExportMarkdown" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors">
+            <span class="material-symbols-outlined text-[16px]">code</span>
+            <span>Markdown</span>
+          </button>
+          <button id="btnExportPdf" type="button" class="flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold transition-all shadow-xs">
+            <span class="material-symbols-outlined text-[18px]">print</span>
+            <span>Export PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Report Paper Shell -->
+      <article class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-10 shadow-xs flex flex-col gap-8">
+        
+        <!-- Metadata Header -->
+        <header class="border-b border-slate-200 pb-7 flex flex-col gap-4">
+          <div class="flex flex-col gap-1.5">
+            <span class="text-xs font-bold uppercase tracking-wider text-blue-600 font-mono">DebateCo Adjudication Docket</span>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+              Adjudication &amp; Debate Report
+            </h1>
+          </div>
+
+          <!-- Metadata Grid -->
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col gap-3">
+            <div class="flex items-start gap-2">
+              <span class="text-xs font-bold text-slate-500 uppercase font-mono tracking-wide shrink-0 mt-0.5">Topic:</span>
+              <p id="report-meta-topic" class="text-sm font-semibold text-slate-900 leading-snug">
+                Resolved: Universal Basic Income is essential to mitigate AI-driven economic displacement.
+              </p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200 text-xs sm:text-sm font-mono">
+              <div class="flex items-center gap-2 text-slate-600">
+                <span class="material-symbols-outlined text-slate-400 text-[18px]">calendar_today</span>
+                <span><strong>Date:</strong> <span id="report-meta-date">Oct 15, 2026</span></span>
+              </div>
+              <div class="flex items-center gap-2 text-slate-600">
+                <span class="material-symbols-outlined text-slate-400 text-[18px]">repeat</span>
+                <span><strong>Rounds:</strong> <span id="report-meta-rounds">6 Complete Rounds</span></span>
+              </div>
+              <div class="flex items-center gap-2 text-slate-600">
+                <span class="material-symbols-outlined text-slate-400 text-[18px]">smart_toy</span>
+                <span><strong>Model:</strong> Gemini Dialectic Engine</span>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- Evaluation Scores (Pro vs Con) -->
+        <section class="flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold text-slate-900">Evaluation Scores</h2>
+            <span class="text-xs text-slate-500 font-mono font-medium">Standard 10-point normalized scale</span>
+          </div>
+
+          <!-- Aggregate Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Pro Score -->
+            <div class="border border-blue-200 bg-blue-50/50 rounded-xl p-5 flex items-center justify-between shadow-2xs">
+              <div class="flex items-center gap-3">
+                <div class="w-3.5 h-3.5 rounded-full bg-blue-600 shadow-xs"></div>
+                <div>
+                  <div class="text-sm font-bold text-slate-900">Agent Pro (Affirmative)</div>
+                  <div class="text-xs text-slate-600 mt-0.5">Empirical Density &amp; Shock Modeling</div>
+                </div>
+              </div>
+              <div class="flex items-baseline gap-1 font-mono">
+                <span id="report-pro-score" class="text-3xl font-extrabold text-blue-700">88</span>
+                <span class="text-xs font-semibold text-slate-500">/100</span>
+              </div>
+            </div>
+
+            <!-- Con Score -->
+            <div class="border border-emerald-200 bg-emerald-50/50 rounded-xl p-5 flex items-center justify-between shadow-2xs">
+              <div class="flex items-center gap-3">
+                <div class="w-3.5 h-3.5 rounded-full bg-emerald-600 shadow-xs"></div>
+                <div>
+                  <div class="text-sm font-bold text-slate-900">Agent Con (Negative)</div>
+                  <div class="text-xs text-slate-600 mt-0.5">Macro Rebuttal &amp; Inflation Analysis</div>
+                </div>
+              </div>
+              <div class="flex items-baseline gap-1 font-mono">
+                <span id="report-con-score" class="text-3xl font-extrabold text-emerald-700">84</span>
+                <span class="text-xs font-semibold text-slate-500">/100</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Criteria Rubric Table -->
+          <div class="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200 text-sm">
+            <div class="bg-slate-50 px-4 py-2.5 flex items-center justify-between text-xs font-bold text-slate-600 uppercase font-mono tracking-wider">
+              <span>Core Criteria</span>
+              <div class="flex items-center gap-8">
+                <span class="text-blue-600 w-16 text-right">Agent Pro</span>
+                <span class="text-emerald-600 w-16 text-right">Agent Con</span>
+              </div>
+            </div>
+            <div id="report-rubric-table" class="divide-y divide-slate-200 font-sans">
+              <!-- Rendered via app.js -->
+            </div>
+          </div>
+        </section>
+
+        <!-- Summary & Final Conclusion -->
+        <section class="border border-slate-200 bg-slate-50/60 rounded-xl p-6 flex flex-col gap-5">
+          <div>
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span class="material-symbols-outlined text-blue-600 text-[20px]">analytics</span>
+              <span>Summary of Debate Arguments</span>
+            </h3>
+            <p id="report-summary-text" class="mt-2 text-sm text-slate-700 leading-relaxed font-normal">
+              <!-- Populated via app.js -->
+            </p>
+          </div>
+
+          <div class="pt-4 border-t border-slate-200">
+            <h3 class="text-xs font-bold uppercase font-mono tracking-wide text-slate-700 mb-1">
+              Final Adjudication &amp; Conclusion
+            </h3>
+            <p id="report-verdict-text" class="text-sm text-slate-800 leading-relaxed font-medium">
+              <!-- Populated via app.js -->
+            </p>
+          </div>
+        </section>
+
+        <!-- Sentiment & Key Clashes Grid -->
+        <section class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- Sentiment -->
+          <div class="border border-slate-200 rounded-xl p-5 bg-white flex flex-col gap-3">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="material-symbols-outlined text-indigo-600 text-[20px]">psychology</span>
+              <span>Overall Sentiment Analysis</span>
+            </h3>
+            <div class="flex flex-col gap-2.5 text-xs sm:text-sm">
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span class="text-slate-600 font-medium">Dominant Tone:</span>
+                <span class="font-semibold text-slate-800">Objective, Academic &amp; Analytical</span>
+              </div>
+              <div class="flex flex-col gap-1">
+                <div class="flex justify-between text-xs font-medium text-slate-600">
+                  <span>Agent Pro Stance</span>
+                  <span id="sentiment-pro-label" class="text-blue-600 font-bold">Empirically Confident &amp; Urgency-focused</span>
+                </div>
+                <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                  <div id="sentiment-pro-bar" class="bg-blue-600 h-full rounded-full transition-all duration-500" style="width: 78%;"></div>
+                </div>
+              </div>
+              <div class="flex flex-col gap-1 mt-1">
+                <div class="flex justify-between text-xs font-medium text-slate-600">
+                  <span>Agent Con Stance</span>
+                  <span id="sentiment-con-label" class="text-emerald-600 font-bold">High Critical Scrutiny &amp; Skeptical</span>
+                </div>
+                <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                  <div id="sentiment-con-bar" class="bg-emerald-600 h-full rounded-full transition-all duration-500" style="width: 72%;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Critical Clashes -->
+          <div class="border border-slate-200 rounded-xl p-5 bg-white flex flex-col gap-3">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="material-symbols-outlined text-amber-600 text-[20px]">fact_check</span>
+              <span>Key Points &amp; Critical Clashes</span>
+            </h3>
+            <ul id="report-clashes-list" class="text-xs sm:text-sm text-slate-700 space-y-2 leading-relaxed">
+              <!-- Rendered via app.js -->
+            </ul>
+          </div>
+        </section>
+
+        <!-- Chronological Transcript Dump -->
+        <section class="flex flex-col gap-4">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">Debate Transcript &amp; Scored Turns</h3>
+              <p class="text-xs text-slate-500">Chronological exchange with per-argument dialectic evaluations</p>
+            </div>
+          </div>
+          <div id="report-transcript-container" class="flex flex-col gap-4">
+            <!-- Rendered via app.js -->
+          </div>
+        </section>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- Global Application Logic -->
+  <script type="module" src="/src/app.js"></script>
+</body>
+</html>

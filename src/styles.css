@@ -1,0 +1,206 @@
+/* ==========================================================================
+   DebateCo AI Platform - Dialectic Arena Design System
+   Modern Editorial & Clean Structured Minimalism
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
+
+:root {
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-light: #eff6ff;
+  --primary-border: #bfdbfe;
+  
+  --agent-pro: #2563eb;
+  --agent-pro-bg: #eff6ff;
+  --agent-pro-border: #bfdbfe;
+  --agent-pro-hover: #1d4ed8;
+
+  --agent-con: #059669;
+  --agent-con-bg: #ecfdf5;
+  --agent-con-border: #a7f3d0;
+  --agent-con-hover: #047857;
+
+  --accent-rose: #e11d48;
+  --accent-rose-bg: #fff1f2;
+
+  --surface-base: #f8fafc;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --text-dim: #94a3b8;
+
+  --font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--surface-base);
+  color: var(--text-main);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--surface-subtle);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Material Symbols sizing */
+.material-symbols-outlined {
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+/* View visibility */
+.app-view {
+  display: none;
+  opacity: 0;
+  transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.app-view.active-view {
+  display: block;
+  opacity: 1;
+}
+
+/* Glassmorphism surfaces */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+/* Pulse Animations */
+@keyframes subtle-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.65; transform: scale(0.97); }
+}
+.pulse-indicator {
+  animation: subtle-pulse 2s infinite ease-in-out;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.animate-spin-fast {
+  animation: spin 0.8s linear infinite;
+}
+
+/* Card Hover Elevation */
+.card-hover-lift {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+}
+.card-hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.03);
+}
+
+/* Reference card highlight when clicked inside argument */
+.ref-card-highlight {
+  border-color: #2563eb !important;
+  background-color: #eff6ff !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25) !important;
+  transition: all 0.35s ease;
+}
+
+/* Stance border strips */
+.stance-border-pro {
+  border-left: 4px solid var(--agent-pro);
+}
+.stance-border-con {
+  border-right: 4px solid var(--agent-con);
+}
+
+/* Speech Wave Animation */
+.speech-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+.speech-bar {
+  width: 3px;
+  background-color: var(--primary);
+  border-radius: 9999px;
+  animation: sound-bounce 1.2s infinite ease-in-out;
+}
+.speech-bar:nth-child(1) { height: 6px; animation-delay: 0.1s; }
+.speech-bar:nth-child(2) { height: 14px; animation-delay: 0.3s; }
+.speech-bar:nth-child(3) { height: 9px; animation-delay: 0.2s; }
+.speech-bar:nth-child(4) { height: 12px; animation-delay: 0.4s; }
+
+@keyframes sound-bounce {
+  0%, 100% { transform: scaleY(0.4); }
+  50% { transform: scaleY(1); }
+}
+
+/* Print Styles for Scored Dossier */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11pt;
+  }
+
+  header, footer, .no-print, #bottom-controls, #btnExportPdf, .action-bar-print-hide {
+    display: none !important;
+  }
+
+  .app-view {
+    display: none !important;
+  }
+  #view-report {
+    display: block !important;
+    opacity: 1 !important;
+    padding-top: 0 !important;
+  }
+
+  .print-page-break {
+    page-break-before: always;
+  }
+
+  article {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  a[href]:after {
+    content: " (" attr(href) ")";
+    font-size: 8pt;
+    color: #666;
+  }
+}

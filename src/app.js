@@ -1,0 +1,908 @@
+/**
+ * DebateCo AI Platform - Core Application Logic
+ * Coordinates authentication, session setup, live dialectic execution,
+ * Web Speech TTS, telemetry, and adjudication report generation.
+ */
+
+import { PRESET_TOPICS } from './debateData.js';
+import { aiEngine } from './aiEngine.js';
+
+class DebateCoApp {
+  constructor() {
+    this.user = {
+      name: 'Alex Morgan',
+      role: 'Moderator',
+      initials: 'AM',
+      signedIn: true // default signed in for seamless immediate experience, can toggle
+    };
+
+    this.selectedTopic = PRESET_TOPICS[0];
+    this.totalRounds = 6;
+    this.currentRound = 0;
+    this.recordedTurns = [];
+    this.isPaused = false;
+    this.isEnded = false;
+    this.turnInterval = null;
+    this.turnDuration = 8000; // ms per turn in normal speed
+    this.speedMultiplier = 1; // 1x, 2x, 4x
+    this.ttsEnabled = false;
+
+    this.init();
+  }
+
+  init() {
+    this.bindEvents();
+    this.renderPresetChips();
+    this.updateTopicDetails(this.selectedTopic);
+
+    // Check if user is signed in
+    if (!this.user.signedIn) {
+      this.switchView('view-auth');
+    } else {
+      this.switchView('view-arena');
+      // Open config modal on initial load so user can review or start
+      this.openConfigModal();
+    }
+  }
+
+  bindEvents() {
+    // Auth View
+    document.getElementById('googleSignInBtn')?.addEventListener('click', () => {
+      this.handleSignIn();
+    });
+    document.getElementById('guestSignInBtn')?.addEventListener('click', () => {
+      this.handleSignIn();
+    });
+
+    // Config Modal
+    document.getElementById('close-config-btn')?.addEventListener('click', () => {
+      this.closeConfigModal();
+    });
+    document.getElementById('toggle-mask-btn')?.addEventListener('click', () => {
+      this.toggleApiKeyMask();
+    });
+    document.getElementById('test-key-btn')?.addEventListener('click', () => {
+      this.validateApiKey();
+    });
+    document.getElementById('rounds-minus-btn')?.addEventListener('click', () => {
+      this.updateRounds(-1);
+    });
+    document.getElementById('rounds-plus-btn')?.addEventListener('click', () => {
+      this.updateRounds(1);
+    });
+    document.getElementById('launch-session-btn')?.addEventListener('click', () => {
+      this.launchSession();
+    });
+
+    // Arena Controls
+    document.getElementById('btn-pause-play')?.addEventListener('click', () => {
+      this.togglePausePlay();
+    });
+    document.getElementById('btn-step-next')?.addEventListener('click', () => {
+      this.stepNextTurn();
+    });
+    document.getElementById('btn-speed-toggle')?.addEventListener('click', () => {
+      this.cycleSpeed();
+    });
+    document.getElementById('btn-tts-toggle')?.addEventListener('click', () => {
+      this.toggleTTS();
+    });
+    document.getElementById('btn-end')?.addEventListener('click', () => {
+      this.endDebate();
+    });
+    document.getElementById('btn-report')?.addEventListener('click', () => {
+      this.openReportView();
+    });
+
+    // POI (Point of Information / Moderator Intervention)
+    document.getElementById('poi-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.handlePoiSubmit();
+    });
+
+    // Navigation Bar Links
+    document.querySelectorAll('[data-nav-target]').forEach(link => {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        const target = link.getAttribute('data-nav-target');
+        this.handleNavigation(target);
+      });
+    });
+
+    // Report Actions
+    document.getElementById('btnExportPdf')?.addEventListener('click', () => {
+      this.exportPdf();
+    });
+    document.getElementById('btnExportMarkdown')?.addEventListener('click', () => {
+      this.exportMarkdown();
+    });
+    document.getElementById('btnNewDebate')?.addEventListener('click', () => {
+      this.resetAndOpenConfig();
+    });
+    document.getElementById('btnBackToArena')?.addEventListener('click', () => {
+      this.switchView('view-arena');
+    });
+
+    // Quick Config Button in Header
+    document.getElementById('btn-header-config')?.addEventListener('click', () => {
+      this.openConfigModal();
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Navigation & View Switching
+     -------------------------------------------------------------------------- */
+  switchView(viewId) {
+    document.querySelectorAll('.app-view').forEach(view => {
+      view.classList.remove('active-view');
+    });
+    const target = document.getElementById(viewId);
+    if (target) {
+      target.classList.add('active-view');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // Update active nav links
+    document.querySelectorAll('[data-nav-target]').forEach(link => {
+      const targetNav = link.getAttribute('data-nav-target');
+      if ((viewId === 'view-arena' && targetNav === 'arena') ||
+          (viewId === 'view-report' && targetNav === 'scorecard')) {
+        link.classList.add('bg-slate-100', 'text-blue-600', 'font-semibold');
+        link.classList.remove('text-slate-600');
+      } else {
+        link.classList.remove('bg-slate-100', 'text-blue-600', 'font-semibold');
+        link.classList.add('text-slate-600');
+      }
+    });
+  }
+
+  handleNavigation(target) {
+    if (target === 'arena') {
+      this.switchView('view-arena');
+    } else if (target === 'scorecard') {
+      this.openReportView();
+    } else if (target === 'evidence-matrix') {
+      this.switchView('view-arena');
+      const refPanel = document.getElementById('references-panel');
+      refPanel?.scrollIntoView({ behavior: 'smooth' });
+    } else if (target === 'archive') {
+      this.openConfigModal();
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     Authentication Logic
+     -------------------------------------------------------------------------- */
+  handleSignIn() {
+    const btn = document.getElementById('googleSignInBtn');
+    if (btn) {
+      btn.innerHTML = `<span class="material-symbols-outlined text-[20px] animate-spin">refresh</span><span>Connecting to Google Identity...</span>`;
+      btn.disabled = true;
+    }
+
+    setTimeout(() => {
+      this.user.signedIn = true;
+      this.switchView('view-arena');
+      this.openConfigModal();
+      this.renderUserAvatars();
+    }, 700);
+  }
+
+  renderUserAvatars() {
+    document.querySelectorAll('.user-avatar-initials').forEach(el => {
+      el.textContent = this.user.initials;
+    });
+    document.querySelectorAll('.user-name-text').forEach(el => {
+      el.textContent = this.user.name;
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Configuration Modal Logic
+     -------------------------------------------------------------------------- */
+  openConfigModal() {
+    const modal = document.getElementById('modal-config');
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+  }
+
+  closeConfigModal() {
+    const modal = document.getElementById('modal-config');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+  }
+
+  renderPresetChips() {
+    const container = document.getElementById('preset-chips-container');
+    if (!container) return;
+
+    container.innerHTML = '';
+    PRESET_TOPICS.forEach(topic => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `px-3 py-1.5 rounded-lg text-xs font-medium border text-left transition-all ${
+        this.selectedTopic.id === topic.id
+          ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold shadow-xs'
+          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+      }`;
+      chip.innerHTML = `<span class="block truncate max-w-[280px]">${topic.title}</span>`;
+      chip.addEventListener('click', () => {
+        this.selectTopic(topic);
+      });
+      container.appendChild(chip);
+    });
+  }
+
+  selectTopic(topic) {
+    this.selectedTopic = topic;
+    this.totalRounds = topic.defaultRounds || 6;
+    const topicInput = document.getElementById('debate-topic');
+    if (topicInput) topicInput.value = topic.resolution;
+    const roundsDisplay = document.getElementById('rounds-value-display');
+    if (roundsDisplay) roundsDisplay.textContent = this.totalRounds;
+    this.renderPresetChips();
+  }
+
+  updateTopicDetails(topic) {
+    const bannerTopic = document.getElementById('banner-topic-title');
+    if (bannerTopic) bannerTopic.textContent = `“${topic.resolution}”`;
+    this.renderReferences(topic.citations);
+  }
+
+  toggleApiKeyMask() {
+    const input = document.getElementById('gemini-key');
+    const icon = document.getElementById('mask-icon');
+    if (!input || !icon) return;
+
+    if (input.type === 'password') {
+      input.type = 'text';
+      icon.textContent = 'visibility_off';
+    } else {
+      input.type = 'password';
+      icon.textContent = 'visibility';
+    }
+  }
+
+  async validateApiKey() {
+    const btn = document.getElementById('test-key-btn');
+    const key = document.getElementById('gemini-key')?.value.trim();
+    const badge = document.getElementById('key-status-badge');
+
+    if (!btn || !badge) return;
+
+    btn.disabled = true;
+    btn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">refresh</span><span>Verifying</span>`;
+
+    const res = await aiEngine.testApiKey(key);
+    aiEngine.setApiKey(key);
+
+    btn.disabled = false;
+    btn.innerHTML = `<span>Test Key</span>`;
+
+    if (res.success) {
+      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-mono text-xs font-semibold border border-emerald-200';
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>${res.message}</span>`;
+    } else {
+      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-mono text-xs font-semibold border border-rose-200';
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${res.message}</span>`;
+    }
+  }
+
+  updateRounds(delta) {
+    this.totalRounds = Math.min(20, Math.max(2, this.totalRounds + delta));
+    const display = document.getElementById('rounds-value-display');
+    if (display) display.textContent = this.totalRounds;
+    const est = document.getElementById('estimated-time');
+    if (est) est.textContent = `~${Math.round(this.totalRounds * 2.1)} min execution`;
+  }
+
+  launchSession() {
+    const launchBtn = document.getElementById('launch-session-btn');
+    if (launchBtn) {
+      launchBtn.disabled = true;
+      launchBtn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">sync</span><span>Synthesizing Dialectic Matrix...</span>`;
+    }
+
+    const customResolution = document.getElementById('debate-topic')?.value.trim();
+    if (customResolution && customResolution !== this.selectedTopic.resolution) {
+      // User entered a custom topic
+      this.selectedTopic = {
+        id: 'custom-' + Date.now(),
+        title: customResolution.substring(0, 36) + '...',
+        resolution: customResolution,
+        citations: this.selectedTopic.citations || [],
+        turns: [],
+        adjudication: null
+      };
+    }
+
+    setTimeout(() => {
+      if (launchBtn) {
+        launchBtn.disabled = false;
+        launchBtn.innerHTML = `<span>Launch Dialectic Session</span><span class="material-symbols-outlined text-[20px]">arrow_forward</span>`;
+      }
+      this.closeConfigModal();
+      this.startDebate();
+    }, 600);
+  }
+
+  /* --------------------------------------------------------------------------
+     Live Dialectic Arena Execution
+     -------------------------------------------------------------------------- */
+  startDebate() {
+    this.updateTopicDetails(this.selectedTopic);
+    this.recordedTurns = [];
+    this.currentRound = 0;
+    this.isPaused = false;
+    this.isEnded = false;
+
+    // Reset UI
+    const chatThread = document.getElementById('chat-thread');
+    if (chatThread) chatThread.innerHTML = '';
+
+    this.updateStatus('Session in progress', 'running');
+    this.updateProgressIndicator(0, this.totalRounds);
+    this.updateTelemetry({ logos: 88, refutation: 82, citations: this.selectedTopic.citations.length });
+
+    this.nextTurn();
+    this.scheduleNextTurn();
+  }
+
+  scheduleNextTurn() {
+    clearInterval(this.turnInterval);
+    if (this.isPaused || this.isEnded) return;
+
+    const delay = this.turnDuration / this.speedMultiplier;
+    this.turnInterval = setInterval(() => {
+      if (!this.isPaused && !this.isEnded) {
+        this.nextTurn();
+      }
+    }, delay);
+  }
+
+  async nextTurn() {
+    if (this.currentRound >= this.totalRounds) {
+      this.endDebate();
+      return;
+    }
+
+    this.currentRound++;
+    const isPro = this.currentRound % 2 !== 0;
+    const speakerRole = isPro ? 'pro' : 'con';
+
+    // Show typing / synthesizing indicator
+    this.showTypingIndicator(isPro);
+
+    // Get turn data: pre-authored or dynamic via Gemini
+    let turnData;
+    if (this.selectedTopic.turns && this.selectedTopic.turns[this.currentRound - 1]) {
+      turnData = this.selectedTopic.turns[this.currentRound - 1];
+    } else {
+      turnData = await aiEngine.generateDynamicTurn({
+        topic: this.selectedTopic.resolution,
+        roundNumber: this.currentRound,
+        totalRounds: this.totalRounds,
+        speakerRole,
+        history: this.recordedTurns,
+        citations: this.selectedTopic.citations
+      });
+    }
+
+    this.removeTypingIndicator();
+    this.recordedTurns.push(turnData);
+    this.appendTurnCard(turnData);
+
+    // Audio TTS Speech if enabled
+    if (this.ttsEnabled) {
+      const speechSnippet = turnData.paragraphs.join(' ').replace(/\[Ref #\d+\]/g, '');
+      aiEngine.speakText(speechSnippet, turnData.speaker);
+    }
+
+    // Telemetry updates
+    const dynamicLogos = Number((86 + (this.currentRound * 1.5) + (Math.random() * 2)).toFixed(1));
+    const dynamicRef = Number((80 + (this.currentRound * 1.8) + (Math.random() * 3)).toFixed(1));
+    this.updateTelemetry({ logos: Math.min(98, dynamicLogos), refutation: Math.min(97, dynamicRef), citations: this.selectedTopic.citations.length });
+
+    this.updateProgressIndicator(this.currentRound, this.totalRounds);
+
+    if (this.currentRound >= this.totalRounds) {
+      setTimeout(() => this.endDebate(), 2000);
+    }
+  }
+
+  showTypingIndicator(isPro) {
+    this.removeTypingIndicator();
+    const chatThread = document.getElementById('chat-thread');
+    if (!chatThread) return;
+
+    const indicator = document.createElement('div');
+    indicator.id = 'typing-indicator-node';
+    indicator.className = `flex items-center gap-2 p-3 rounded-xl border text-xs font-medium ${
+      isPro
+        ? 'bg-blue-50/70 border-blue-200 text-blue-700'
+        : 'bg-emerald-50/70 border-emerald-200 text-emerald-700 ml-auto'
+    }`;
+    indicator.innerHTML = `
+      <span class="w-2 h-2 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'} animate-ping"></span>
+      <span>${isPro ? 'Agent Pro' : 'Agent Con'} is synthesizing dialectic response...</span>
+      <div class="speech-wave ml-2">
+        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+      </div>
+    `;
+    chatThread.appendChild(indicator);
+    chatThread.scrollTop = chatThread.scrollHeight;
+  }
+
+  removeTypingIndicator() {
+    const el = document.getElementById('typing-indicator-node');
+    if (el) el.remove();
+  }
+
+  appendTurnCard(turn) {
+    const chatThread = document.getElementById('chat-thread');
+    if (!chatThread) return;
+
+    const isPro = turn.stance === 'pro';
+    const card = document.createElement('div');
+    card.className = `flex flex-col gap-1.5 w-full ${isPro ? 'items-start' : 'items-end'}`;
+
+    // Format paragraphs with interactive citations
+    const formattedParagraphs = turn.paragraphs.map(p => {
+      return p.replace(/\[Ref #(\d+)\]/g, (match, num) => {
+        return `<button type="button" class="inline-flex items-center font-medium mx-1 px-1.5 py-0.5 rounded text-xs transition-colors border ${
+          isPro 
+            ? 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100' 
+            : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+        }" onclick="window.debateCoApp.focusReference('ref-${num}')">${match}</button>`;
+      });
+    }).map(text => `<p class="mb-2.5 last:mb-0">${text}</p>`).join('');
+
+    card.innerHTML = `
+      <div class="flex items-start gap-3 max-w-[92%] sm:max-w-[85%] ${isPro ? '' : 'flex-row-reverse'}">
+        <div class="w-9 h-9 rounded-full ${isPro ? 'bg-blue-100 border-blue-200 text-blue-700' : 'bg-emerald-100 border-emerald-200 text-emerald-700'} border flex items-center justify-center shrink-0 font-bold text-sm shadow-xs">
+          <span class="material-symbols-outlined text-[20px]">${isPro ? 'psychology' : 'smart_toy'}</span>
+        </div>
+        <div class="flex flex-col gap-1.5 ${isPro ? 'items-start' : 'items-end'} flex-1">
+          <div class="flex items-center gap-2 px-1 text-xs">
+            <span class="w-2 h-2 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
+            <span class="font-bold ${isPro ? 'text-blue-700' : 'text-emerald-700'}">${turn.speaker}</span>
+            <span class="text-slate-400">·</span>
+            <span class="text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-medium">Round ${turn.round}</span>
+            <span class="text-slate-400">·</span>
+            <span class="text-slate-500 text-[11px] font-mono">${turn.stage}</span>
+          </div>
+          <div class="p-4 sm:p-5 rounded-2xl shadow-xs border text-slate-800 text-[15px] leading-relaxed w-full ${
+            isPro 
+              ? 'bg-white border-slate-200 rounded-tl-xs' 
+              : 'bg-emerald-50/60 border-emerald-200/90 rounded-tr-xs'
+          }">
+            ${formattedParagraphs}
+            <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono">
+              <span class="flex items-center gap-1">
+                <span class="material-symbols-outlined text-[15px] text-slate-400">insights</span>
+                Score: ${turn.score} / 10
+              </span>
+              <span class="text-slate-400 truncate max-w-[240px] sm:max-w-[340px]">${turn.scoreNote}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    chatThread.appendChild(card);
+    chatThread.scrollTop = chatThread.scrollHeight;
+  }
+
+  renderReferences(citations = []) {
+    const container = document.getElementById('references-list');
+    const countBadge = document.getElementById('references-count-badge');
+    if (!container) return;
+
+    if (countBadge) countBadge.textContent = `${citations.length} Citations cited`;
+    container.innerHTML = '';
+
+    citations.forEach(c => {
+      const isPro = c.stance === 'pro';
+      const card = document.createElement('div');
+      card.id = c.id;
+      card.className = 'ref-card p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition-all card-hover-lift';
+      card.innerHTML = `
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xs font-bold font-mono px-2 py-0.5 rounded ${
+            isPro ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+          }">${c.tag} • ${c.author}</span>
+          <a class="text-xs font-medium text-blue-600 hover:underline flex items-center gap-1" href="${c.url}" target="_blank" rel="noopener noreferrer">
+            <span>View source</span>
+            <span class="material-symbols-outlined text-[14px]">open_in_new</span>
+          </a>
+        </div>
+        <h4 class="text-sm font-bold text-slate-900 mb-1 leading-snug">${c.title}</h4>
+        <p class="text-xs text-slate-600 leading-relaxed italic mb-1.5">“${c.quote}”</p>
+        <span class="text-[11px] font-mono text-slate-400 block">${c.source}</span>
+      `;
+      container.appendChild(card);
+    });
+  }
+
+  focusReference(refId) {
+    const card = document.getElementById(refId);
+    if (!card) {
+      // Fallback: match by tag
+      const allCards = document.querySelectorAll('.ref-card');
+      if (allCards.length > 0) allCards[0].scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    card.classList.add('ref-card-highlight');
+    setTimeout(() => {
+      card.classList.remove('ref-card-highlight');
+    }, 2200);
+  }
+
+  /* --------------------------------------------------------------------------
+     Moderator POI (Point of Information) Intervention
+     -------------------------------------------------------------------------- */
+  handlePoiSubmit() {
+    const input = document.getElementById('poi-input');
+    const text = input?.value.trim();
+    if (!text) return;
+
+    input.value = '';
+    const chatThread = document.getElementById('chat-thread');
+    if (!chatThread) return;
+
+    const poiNode = document.createElement('div');
+    poiNode.className = 'flex flex-col items-center my-3 w-full';
+    poiNode.innerHTML = `
+      <div class="max-w-xl w-full p-3.5 rounded-xl border border-amber-300 bg-amber-50/90 shadow-xs flex items-start gap-3">
+        <span class="material-symbols-outlined text-amber-600 mt-0.5">priority_high</span>
+        <div class="flex-1 text-xs">
+          <div class="flex items-center justify-between font-bold text-amber-900 mb-1">
+            <span>Moderator Intervention • Point of Information</span>
+            <span class="font-mono text-[10px] text-amber-700">${this.user.name}</span>
+          </div>
+          <p class="text-slate-800 leading-relaxed font-medium">“${text}”</p>
+        </div>
+      </div>
+    `;
+    chatThread.appendChild(poiNode);
+    chatThread.scrollTop = chatThread.scrollHeight;
+
+    // Trigger immediate responsive turn addressing POI
+    setTimeout(() => {
+      this.nextTurn();
+    }, 1200);
+  }
+
+  /* --------------------------------------------------------------------------
+     Arena Play / Pause / Step / Controls
+     -------------------------------------------------------------------------- */
+  togglePausePlay() {
+    if (this.isEnded) return;
+    this.isPaused = !this.isPaused;
+
+    const icon = document.getElementById('icon-pause-play');
+    const text = document.getElementById('text-pause-play');
+
+    if (this.isPaused) {
+      clearInterval(this.turnInterval);
+      aiEngine.stopSpeech();
+      if (icon) icon.textContent = 'play_arrow';
+      if (text) text.textContent = 'Resume';
+      this.updateStatus('Session paused', 'paused');
+    } else {
+      if (icon) icon.textContent = 'pause';
+      if (text) text.textContent = 'Pause';
+      this.updateStatus('Session in progress', 'running');
+      this.scheduleNextTurn();
+    }
+  }
+
+  stepNextTurn() {
+    if (this.isEnded) return;
+    aiEngine.stopSpeech();
+    this.nextTurn();
+  }
+
+  cycleSpeed() {
+    const btn = document.getElementById('btn-speed-toggle');
+    if (this.speedMultiplier === 1) {
+      this.speedMultiplier = 2;
+    } else if (this.speedMultiplier === 2) {
+      this.speedMultiplier = 4;
+    } else {
+      this.speedMultiplier = 1;
+    }
+    if (btn) btn.textContent = `${this.speedMultiplier}x Speed`;
+    this.scheduleNextTurn();
+  }
+
+  toggleTTS() {
+    const btn = document.getElementById('btn-tts-toggle');
+    const icon = document.getElementById('icon-tts');
+    this.ttsEnabled = aiEngine.toggleSpeech();
+
+    if (this.ttsEnabled) {
+      if (btn) btn.classList.add('bg-blue-50', 'text-blue-700', 'border-blue-300');
+      if (icon) icon.textContent = 'volume_up';
+    } else {
+      if (btn) btn.classList.remove('bg-blue-50', 'text-blue-700', 'border-blue-300');
+      if (icon) icon.textContent = 'volume_off';
+    }
+  }
+
+  endDebate() {
+    clearInterval(this.turnInterval);
+    aiEngine.stopSpeech();
+    this.isEnded = true;
+    this.isPaused = true;
+
+    this.updateStatus('Session completed', 'ended');
+    const pauseBtn = document.getElementById('btn-pause-play');
+    if (pauseBtn) {
+      pauseBtn.disabled = true;
+      pauseBtn.classList.add('opacity-50', 'cursor-not-allowed');
+    }
+
+    // Open Summary Modal or jump directly to report
+    this.openReportSummaryModal();
+  }
+
+  updateStatus(label, state) {
+    const dots = [document.getElementById('banner-status-dot'), document.getElementById('bottom-status-dot')];
+    const texts = [document.getElementById('banner-status-text'), document.getElementById('bottom-status-text')];
+
+    texts.forEach(t => { if (t) t.textContent = label; });
+
+    dots.forEach(d => {
+      if (!d) return;
+      if (state === 'running') {
+        d.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
+      } else if (state === 'paused') {
+        d.className = 'w-2.5 h-2.5 rounded-full bg-amber-500';
+      } else {
+        d.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+      }
+    });
+  }
+
+  updateProgressIndicator(current, total) {
+    const pill = document.getElementById('header-round-pill');
+    if (pill) pill.textContent = `Round ${current} of ${total}`;
+  }
+
+  updateTelemetry({ logos, refutation, citations }) {
+    const logosEl = document.getElementById('telemetry-logos');
+    const refEl = document.getElementById('telemetry-refutation');
+    const citEl = document.getElementById('telemetry-citations');
+
+    if (logosEl) logosEl.textContent = `${logos}`;
+    if (refEl) refEl.textContent = `${refutation}`;
+    if (citEl) citEl.textContent = `${citations}`;
+  }
+
+  /* --------------------------------------------------------------------------
+     Report Summary Modal & Full Adjudication Dossier
+     -------------------------------------------------------------------------- */
+  openReportSummaryModal() {
+    const modal = document.getElementById('modal-report-summary');
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      const turnsCount = document.getElementById('summary-turns-count');
+      const citesCount = document.getElementById('summary-citations-count');
+      if (turnsCount) turnsCount.textContent = `${this.recordedTurns.length} Rounds`;
+      if (citesCount) citesCount.textContent = `${this.selectedTopic.citations.length} Verified Papers`;
+    }
+  }
+
+  closeReportSummaryModal() {
+    const modal = document.getElementById('modal-report-summary');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+  }
+
+  openReportView() {
+    this.closeReportSummaryModal();
+    this.renderFullAdjudicationReport();
+    this.switchView('view-report');
+  }
+
+  renderFullAdjudicationReport() {
+    const topic = this.selectedTopic;
+    const adj = topic.adjudication || this.computeDynamicAdjudication();
+
+    // Fill Header & Meta
+    const reportTopic = document.getElementById('report-meta-topic');
+    if (reportTopic) reportTopic.textContent = topic.resolution;
+    const reportDate = document.getElementById('report-meta-date');
+    if (reportDate) reportDate.textContent = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const reportRounds = document.getElementById('report-meta-rounds');
+    if (reportRounds) reportRounds.textContent = `${this.recordedTurns.length || this.totalRounds} Complete Rounds`;
+
+    // Scores
+    const proScoreEl = document.getElementById('report-pro-score');
+    const conScoreEl = document.getElementById('report-con-score');
+    if (proScoreEl) proScoreEl.textContent = adj.proScore;
+    if (conScoreEl) conScoreEl.textContent = adj.conScore;
+
+    // Summary & Verdict
+    const summaryEl = document.getElementById('report-summary-text');
+    if (summaryEl) summaryEl.textContent = adj.summary;
+    const verdictEl = document.getElementById('report-verdict-text');
+    if (verdictEl) verdictEl.textContent = adj.finalConclusion;
+
+    // Rubric Table
+    const rubricContainer = document.getElementById('report-rubric-table');
+    if (rubricContainer) {
+      rubricContainer.innerHTML = adj.rubrics.map(r => `
+        <div class="px-4 py-3 flex items-center justify-between hover:bg-slate-50/50 transition-colors">
+          <div>
+            <p class="font-semibold text-slate-800">${r.name}</p>
+            <p class="text-xs text-slate-500">${r.desc}</p>
+          </div>
+          <div class="flex items-center gap-8 font-medium">
+            <span class="w-16 text-right text-slate-900 font-semibold">${r.pro} / 10</span>
+            <span class="w-16 text-right text-slate-900 font-semibold">${r.con} / 10</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // Sentiment Bars
+    const proSentBar = document.getElementById('sentiment-pro-bar');
+    const conSentBar = document.getElementById('sentiment-con-bar');
+    const proSentLabel = document.getElementById('sentiment-pro-label');
+    const conSentLabel = document.getElementById('sentiment-con-label');
+
+    if (proSentBar) proSentBar.style.width = `${adj.sentiment.proPercentage}%`;
+    if (conSentBar) conSentBar.style.width = `${adj.sentiment.conPercentage}%`;
+    if (proSentLabel) proSentLabel.textContent = adj.sentiment.proLabel;
+    if (conSentLabel) conSentLabel.textContent = adj.sentiment.conLabel;
+
+    // Key Clashes
+    const clashesList = document.getElementById('report-clashes-list');
+    if (clashesList) {
+      clashesList.innerHTML = adj.keyPoints.map(kp => `
+        <li class="flex items-start gap-2">
+          <span class="w-1.5 h-1.5 rounded-full ${kp.color === 'pro' ? 'bg-blue-600' : kp.color === 'con' ? 'bg-emerald-600' : 'bg-slate-600'} mt-2 shrink-0"></span>
+          <span><strong>${kp.title}:</strong> ${kp.text}</span>
+        </li>
+      `).join('');
+    }
+
+    // Transcript Turns
+    const transcriptContainer = document.getElementById('report-transcript-container');
+    if (transcriptContainer) {
+      const turnsToRender = this.recordedTurns.length > 0 ? this.recordedTurns : (topic.turns || []);
+      transcriptContainer.innerHTML = turnsToRender.map(t => {
+        const isPro = t.stance === 'pro';
+        return `
+          <div class="border border-slate-200 rounded-xl p-5 bg-white flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <span class="w-2.5 h-2.5 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
+                <span class="text-sm font-bold text-slate-900">${t.speaker}</span>
+                <span class="text-xs text-slate-400 font-medium">Round ${t.round} • ${t.stage}</span>
+              </div>
+              <span class="text-xs font-semibold ${isPro ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200'} px-2.5 py-1 rounded-full border">Score: ${t.score} / 10</span>
+            </div>
+            <p class="text-sm text-slate-800 leading-relaxed font-normal">
+              "${t.paragraphs.join(' ')}"
+            </p>
+            <div class="text-xs text-slate-500 font-medium pt-1 flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px] text-slate-400">insights</span>
+              <span>Score: ${t.score} / 10 • ${t.scoreNote}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  computeDynamicAdjudication() {
+    let proTotal = 0, conTotal = 0, proCount = 0, conCount = 0;
+    this.recordedTurns.forEach(t => {
+      if (t.stance === 'pro') {
+        proTotal += t.score;
+        proCount++;
+      } else {
+        conTotal += t.score;
+        conCount++;
+      }
+    });
+
+    const proAvg = proCount > 0 ? proTotal / proCount : 8.8;
+    const conAvg = conCount > 0 ? conTotal / conCount : 8.5;
+    const proScore = Math.round(proAvg * 10);
+    const conScore = Math.round(conAvg * 10);
+    const proWins = proScore >= conScore;
+
+    return {
+      proScore,
+      conScore,
+      verdict: proWins ? `Resolution Affirmed (Score: ${proScore} to ${conScore})` : `Resolution Defeated (Score: ${proScore} to ${conScore})`,
+      summary: `Across ${this.recordedTurns.length} dialectic rounds on "${this.selectedTopic.resolution}", Agent Pro defended proactive statutory stabilization while Agent Con mounted a rigorous challenge on fiscal feasibility and institutional flexibility.`,
+      finalConclusion: `Verdict: ${proWins ? 'Resolution Affirmed' : 'Resolution Defeated'} (${proScore} to ${conScore}). The adjudicative panel determined that ${proWins ? 'Agent Pro secured the debate on empirical resilience and transition welfare' : 'Agent Con demonstrated unhedged sovereign liabilities and moral hazard'}.`,
+      rubrics: [
+        { name: 'Logical Coherence', desc: 'Syllogistic continuity and absence of self-contradiction', pro: Number(proAvg.toFixed(1)), con: Number(conAvg.toFixed(1)) },
+        { name: 'Empirical Evidence', desc: 'Utilization of econometric peer-reviewed datasets', pro: Number((proAvg - 0.2).toFixed(1)), con: Number((conAvg - 0.4).toFixed(1)) },
+        { name: 'Rebuttal Quality', desc: 'Direct engagement with opposition warrants and clash', pro: Number((proAvg - 0.3).toFixed(1)), con: Number((conAvg + 0.1).toFixed(1)) },
+        { name: 'Fallacy Avoidance', desc: 'Rigorous epistemic hygiene without strawman pivots', pro: 9.3, con: 9.1 }
+      ],
+      sentiment: {
+        proPercentage: 78,
+        proLabel: 'Empirically Confident & Urgency-focused',
+        conPercentage: 74,
+        conLabel: 'High Critical Scrutiny & Skeptical'
+      },
+      keyPoints: [
+        { title: 'Primary Clash', color: 'pro', text: 'Structural displacement vs. adaptive market reabsorption.' },
+        { title: 'Fiscal Architecture', color: 'con', text: 'Sovereign balance-sheet constraints and inflationary friction.' },
+        { title: 'Adjudication Threshold', color: 'neutral', text: 'Precautionary stabilization prevailed over non-intervention.' }
+      ]
+    };
+  }
+
+  exportPdf() {
+    window.print();
+  }
+
+  exportMarkdown() {
+    const topic = this.selectedTopic;
+    const adj = topic.adjudication || this.computeDynamicAdjudication();
+    const md = `
+# DebateCo Adjudication & Debate Report
+**Motion:** ${topic.resolution}
+**Date:** ${new Date().toLocaleDateString()}
+**Adjudication Verdict:** ${adj.verdict}
+
+## Evaluation Scores
+- **Agent Pro (Affirmative):** ${adj.proScore} / 100
+- **Agent Con (Negative):** ${adj.conScore} / 100
+
+## Summary
+${adj.summary}
+
+## Final Conclusion
+${adj.finalConclusion}
+
+## Debate Transcript
+${(this.recordedTurns.length > 0 ? this.recordedTurns : topic.turns).map(t => `
+### Round ${t.round}: ${t.speaker} (${t.role}) - ${t.stage}
+*Score:* ${t.score} / 10 (${t.scoreNote})
+${t.paragraphs.join('\n\n')}
+`).join('\n---\n')}
+
+---
+*Generated by DebateCo Dialectic Systems • Autonomous Multi-Agent Intelligence*
+    `.trim();
+
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `DebateCo-Report-${topic.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  resetAndOpenConfig() {
+    this.switchView('view-arena');
+    this.openConfigModal();
+  }
+}
+
+// Instantiate and expose to window for inline onclick hooks
+window.addEventListener('DOMContentLoaded', () => {
+  window.debateCoApp = new DebateCoApp();
+});
