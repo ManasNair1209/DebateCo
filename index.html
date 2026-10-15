@@ -84,8 +84,9 @@
       <button data-nav-target="scorecard" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">
         Scorecard
       </button>
-      <button data-nav-target="archive" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">
-        Presets
+      <button data-nav-target="history" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors flex items-center gap-1">
+        <span class="material-symbols-outlined text-[16px]">history</span>
+        <span>Archive</span>
       </button>
     </nav>
 
@@ -496,6 +497,51 @@
           <span class="material-symbols-outlined text-[18px]">assignment</span>
           <span>View Full Dossier</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 3: DEBATE HISTORY & ARCHIVE MODAL
+       ======================================================================== -->
+  <div id="modal-history" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl flex flex-col gap-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-200 max-h-[85vh]">
+      <!-- Header -->
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+            <span class="material-symbols-outlined text-[24px]">history</span>
+          </div>
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">Debate Archive &amp; History</h3>
+            <p class="text-xs text-slate-500 font-mono">Past Sessions Persisted on Google Cloud Backend</p>
+          </div>
+        </div>
+        <button id="close-history-btn" type="button" class="text-slate-400 hover:text-slate-600 rounded-lg p-1.5 hover:bg-slate-100 transition-colors">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <!-- History List -->
+      <div id="history-list-container" class="flex flex-col gap-3 overflow-y-auto pr-1 flex-1 min-h-[220px] max-h-[440px]">
+        <div class="flex flex-col items-center justify-center py-12 text-slate-400 gap-2">
+          <span class="material-symbols-outlined text-[36px] animate-spin">refresh</span>
+          <span class="text-xs font-mono">Fetching sessions from cloud database...</span>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="flex items-center justify-between border-t border-slate-100 pt-3">
+        <span id="history-count-badge" class="text-xs text-slate-500 font-mono">0 sessions found</span>
+        <div class="flex items-center gap-2">
+          <button id="btn-close-history-footer" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors">
+            Close
+          </button>
+          <button id="btn-history-new-debate" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-xs">
+            <span class="material-symbols-outlined text-[16px]">add</span>
+            <span>New Debate</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>

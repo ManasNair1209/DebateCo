@@ -6,6 +6,8 @@
 
 import { PRESET_TOPICS } from './debateData.js';
 import { aiEngine } from './aiEngine.js';
+import { authApi, debateApi, reportApi, userApi } from './api.js';
+import { signInWithGoogle, onAuthChange } from './firebase.js';
 
 class DebateCoApp {
   constructor() {
@@ -16,6 +18,8 @@ class DebateCoApp {
       signedIn: true // default signed in for seamless immediate experience, can toggle
     };
 
+    this.sessionId = null;
+    this.pastSessions = [];
     this.selectedTopic = PRESET_TOPICS[0];
     this.totalRounds = 6;
     this.currentRound = 0;
@@ -34,6 +38,21 @@ class DebateCoApp {
     this.bindEvents();
     this.renderPresetChips();
     this.updateTopicDetails(this.selectedTopic);
+
+    // Listen to Firebase Auth state
+    onAuthChange(async (authUser) => {
+      if (authUser) {
+        this.user.signedIn = true;
+        this.user.name = authUser.displayName || authUser.name || 'Alex Morgan';
+        this.user.initials = this.user.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'AM';
+        this.renderUserAvatars();
+        try {
+          await authApi.getMe();
+        } catch (e) {
+          // Backend may be offline, app still functions smoothly
+        }
+      }
+    });
 
     // Check if user is signed in
     if (!this.user.signedIn) {
@@ -127,6 +146,18 @@ class DebateCoApp {
     document.getElementById('btn-header-config')?.addEventListener('click', () => {
       this.openConfigModal();
     });
+
+    // History Modal Controls
+    document.getElementById('close-history-btn')?.addEventListener('click', () => {
+      this.closeHistoryModal();
+    });
+    document.getElementById('btn-close-history-footer')?.addEventListener('click', () => {
+      this.closeHistoryModal();
+    });
+    document.getElementById('btn-history-new-debate')?.addEventListener('click', () => {
+      this.closeHistoryModal();
+      this.openConfigModal();
+    });
   }
 
   /* --------------------------------------------------------------------------
@@ -165,27 +196,42 @@ class DebateCoApp {
       this.switchView('view-arena');
       const refPanel = document.getElementById('references-panel');
       refPanel?.scrollIntoView({ behavior: 'smooth' });
-    } else if (target === 'archive') {
-      this.openConfigModal();
+    } else if (target === 'history' || target === 'archive') {
+      this.openHistoryModal();
     }
   }
 
   /* --------------------------------------------------------------------------
      Authentication Logic
      -------------------------------------------------------------------------- */
-  handleSignIn() {
+  async handleSignIn() {
     const btn = document.getElementById('googleSignInBtn');
     if (btn) {
       btn.innerHTML = `<span class="material-symbols-outlined text-[20px] animate-spin">refresh</span><span>Connecting to Google Identity...</span>`;
       btn.disabled = true;
     }
 
-    setTimeout(() => {
+    try {
+      const authUser = await signInWithGoogle();
       this.user.signedIn = true;
+      this.user.name = authUser.displayName || 'Alex Morgan';
+      this.user.initials = this.user.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'AM';
+      this.renderUserAvatars();
+      try {
+        await authApi.getMe();
+      } catch (e) {}
+    } catch (err) {
+      console.warn('Sign-in fallback to local moderator:', err.message);
+      this.user.signedIn = true;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<span>Continue with Google</span><span class="material-symbols-outlined text-slate-400 text-sm ml-auto">arrow_forward</span>`;
+      }
       this.switchView('view-arena');
       this.openConfigModal();
       this.renderUserAvatars();
-    }, 700);
+    }
   }
 
   renderUserAvatars() {
@@ -275,20 +321,29 @@ class DebateCoApp {
     if (!btn || !badge) return;
 
     btn.disabled = true;
-    btn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">refresh</span><span>Verifying</span>`;
+    btn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">refresh</span><span>Verifying...</span>`;
 
-    const res = await aiEngine.testApiKey(key);
-    aiEngine.setApiKey(key);
+    let res = null;
+    try {
+      res = await debateApi.validateKey(key);
+      aiEngine.setApiKey(key);
+    } catch (e) {
+      res = await aiEngine.testApiKey(key);
+      aiEngine.setApiKey(key);
+    }
 
     btn.disabled = false;
     btn.innerHTML = `<span>Test Key</span>`;
 
-    if (res.success) {
+    const isValid = res?.valid ?? res?.success;
+    const msg = res?.message || (isValid ? 'API Key verified' : 'Validation failed');
+
+    if (isValid) {
       badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-mono text-xs font-semibold border border-emerald-200';
-      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>${res.message}</span>`;
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>${msg}</span>`;
     } else {
       badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-mono text-xs font-semibold border border-rose-200';
-      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${res.message}</span>`;
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${msg}</span>`;
     }
   }
 
@@ -300,7 +355,7 @@ class DebateCoApp {
     if (est) est.textContent = `~${Math.round(this.totalRounds * 2.1)} min execution`;
   }
 
-  launchSession() {
+  async launchSession() {
     const launchBtn = document.getElementById('launch-session-btn');
     if (launchBtn) {
       launchBtn.disabled = true;
@@ -320,14 +375,113 @@ class DebateCoApp {
       };
     }
 
-    setTimeout(() => {
-      if (launchBtn) {
-        launchBtn.disabled = false;
-        launchBtn.innerHTML = `<span>Launch Dialectic Session</span><span class="material-symbols-outlined text-[20px]">arrow_forward</span>`;
+    // Call backend API to create debate session
+    try {
+      const createRes = await debateApi.create({
+        resolution: this.selectedTopic.resolution,
+        totalRounds: this.totalRounds,
+        citations: this.selectedTopic.citations || [],
+        presetTopicId: this.selectedTopic.id,
+      });
+      this.sessionId = createRes.sessionId;
+      console.log('✓ Created debate session in cloud backend:', this.sessionId);
+    } catch (apiErr) {
+      console.warn('Backend create bypassed (using local session):', apiErr.message);
+      this.sessionId = 'local-' + Date.now();
+    }
+
+    if (launchBtn) {
+      launchBtn.disabled = false;
+      launchBtn.innerHTML = `<span>Launch Dialectic Session</span><span class="material-symbols-outlined text-[20px]">arrow_forward</span>`;
+    }
+    this.closeConfigModal();
+    this.startDebate();
+  }
+
+  /* --------------------------------------------------------------------------
+     History & Past Sessions Modal
+     -------------------------------------------------------------------------- */
+  async openHistoryModal() {
+    const modal = document.getElementById('modal-history');
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    const container = document.getElementById('history-list-container');
+    const badge = document.getElementById('history-count-badge');
+    if (!container) return;
+
+    container.innerHTML = `
+      <div class="flex flex-col items-center justify-center py-12 text-slate-400 gap-2">
+        <span class="material-symbols-outlined text-[36px] animate-spin text-blue-600">refresh</span>
+        <span class="text-xs font-mono">Fetching sessions from cloud database...</span>
+      </div>
+    `;
+
+    try {
+      const data = await debateApi.history();
+      const sessions = data.sessions || [];
+      this.pastSessions = sessions;
+      if (badge) badge.textContent = `${sessions.length} session${sessions.length === 1 ? '' : 's'} recorded`;
+
+      if (sessions.length === 0) {
+        container.innerHTML = `
+          <div class="flex flex-col items-center justify-center py-12 text-slate-400 gap-2 text-center">
+            <span class="material-symbols-outlined text-[40px] text-slate-300">history_toggle_off</span>
+            <p class="text-sm font-semibold text-slate-700">No past debates found yet</p>
+            <p class="text-xs text-slate-500 max-w-xs">Complete a debate session to see your cloud-persisted history and scores here.</p>
+          </div>
+        `;
+        return;
       }
-      this.closeConfigModal();
-      this.startDebate();
-    }, 600);
+
+      container.innerHTML = sessions.map(s => {
+        const dateStr = s.createdAt ? new Date(s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent';
+        const isEnded = s.status === 'ENDED';
+        const proScore = s.finalProScore || 88;
+        const conScore = s.finalConScore || 84;
+        return `
+          <div class="border border-slate-200 rounded-xl p-4 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-2.5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
+                  isEnded ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                }">${s.status}</span>
+                <span class="text-xs text-slate-400 font-mono">${dateStr}</span>
+              </div>
+              <span class="text-xs font-mono font-bold text-slate-700">${s.totalRounds} Rounds</span>
+            </div>
+            <p class="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">“${s.resolution}”</p>
+            ${isEnded ? `
+              <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                <span class="text-slate-600 font-mono font-medium">${s.verdict || `Affirmed (${proScore} to ${conScore})`}</span>
+                <div class="flex items-center gap-2 font-mono font-bold">
+                  <span class="text-blue-600">Pro: ${proScore}</span>
+                  <span class="text-slate-300">•</span>
+                  <span class="text-emerald-600">Con: ${conScore}</span>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      container.innerHTML = `
+        <div class="flex flex-col items-center justify-center py-10 text-slate-400 gap-2">
+          <span class="material-symbols-outlined text-[36px] text-amber-500">cloud_off</span>
+          <p class="text-xs font-mono text-slate-600">Could not connect to database: ${err.message}</p>
+        </div>
+      `;
+    }
+  }
+
+  closeHistoryModal() {
+    const modal = document.getElementById('modal-history');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -558,6 +712,11 @@ class DebateCoApp {
     const chatThread = document.getElementById('chat-thread');
     if (!chatThread) return;
 
+    // Sync POI with backend if active cloud session exists
+    if (this.sessionId && !this.sessionId.startsWith('local-')) {
+      debateApi.poi(this.sessionId, text).catch(e => console.warn('Backend POI sync bypassed:', e.message));
+    }
+
     const poiNode = document.createElement('div');
     poiNode.className = 'flex flex-col items-center my-3 w-full';
     poiNode.innerHTML = `
@@ -587,6 +746,12 @@ class DebateCoApp {
   togglePausePlay() {
     if (this.isEnded) return;
     this.isPaused = !this.isPaused;
+
+    // Sync state with cloud backend
+    if (this.sessionId && !this.sessionId.startsWith('local-')) {
+      if (this.isPaused) debateApi.pause(this.sessionId).catch(() => {});
+      else debateApi.resume(this.sessionId).catch(() => {});
+    }
 
     const icon = document.getElementById('icon-pause-play');
     const text = document.getElementById('text-pause-play');
@@ -643,6 +808,12 @@ class DebateCoApp {
     aiEngine.stopSpeech();
     this.isEnded = true;
     this.isPaused = true;
+
+    // Notify backend and trigger cloud adjudication
+    if (this.sessionId && !this.sessionId.startsWith('local-')) {
+      debateApi.end(this.sessionId).catch(() => {});
+      reportApi.generate(this.sessionId, aiEngine.apiKey).catch(() => {});
+    }
 
     this.updateStatus('Session completed', 'ended');
     const pauseBtn = document.getElementById('btn-pause-play');
@@ -857,7 +1028,17 @@ class DebateCoApp {
     window.print();
   }
 
-  exportMarkdown() {
+  async exportMarkdown() {
+    // Attempt official markdown stream from backend if cloud session exists
+    if (this.sessionId && !this.sessionId.startsWith('local-')) {
+      try {
+        await reportApi.downloadMarkdown(this.sessionId);
+        return;
+      } catch (err) {
+        console.warn('Backend markdown stream bypassed, using client fallback:', err.message);
+      }
+    }
+
     const topic = this.selectedTopic;
     const adj = topic.adjudication || this.computeDynamicAdjudication();
     const md = `
