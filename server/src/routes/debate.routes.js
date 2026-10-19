@@ -118,10 +118,10 @@ router.post('/create', requireAuth, async (req, res, next) => {
       await batch.commit();
     }
 
-    // Increment user debate count
-    await db.collection('users').doc(req.user.uid).update({
+    // Increment user debate count (using merge: true so new users won't throw NOT_FOUND)
+    await db.collection('users').doc(req.user.uid).set({
       totalDebates: FieldValue.increment(1),
-    });
+    }, { merge: true });
 
     res.status(201).json({ sessionId, session });
   } catch (err) {
@@ -294,9 +294,9 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     stopEngine(req.params.id);
     // Soft delete
     await sessionRef.update({ deleted: true, deletedAt: FieldValue.serverTimestamp() });
-    await db.collection('users').doc(req.user.uid).update({
+    await db.collection('users').doc(req.user.uid).set({
       totalDebates: FieldValue.increment(-1),
-    });
+    }, { merge: true });
 
     res.json({ success: true });
   } catch (err) {

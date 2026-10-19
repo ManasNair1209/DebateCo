@@ -26,12 +26,13 @@ async function validateApiKey(apiKey) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    const modelName = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = genAI.getGenerativeModel({ model: modelName });
     await model.generateContent({
       contents: [{ role: 'user', parts: [{ text: 'Reply OK.' }] }],
       generationConfig: { maxOutputTokens: 5 },
     });
-    return { valid: true, message: 'API Key verified — Gemini 1.5 Flash connected.' };
+    return { valid: true, message: `API Key verified — ${modelName} connected.` };
   } catch (err) {
     const msg = err?.message || '';
     if (msg.includes('API_KEY_INVALID') || msg.includes('403')) {
@@ -98,11 +99,11 @@ async function generateDebateTurn({ apiKey, resolution, roundNumber, totalRounds
 
   const genAI = new GoogleGenerativeAI(key);
   const model = genAI.getGenerativeModel({
-    model: 'gemini-1.5-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.72,
-      maxOutputTokens: 700,
+      maxOutputTokens: 2500,
     },
   });
 
@@ -187,11 +188,11 @@ async function generateAdjudication({ apiKey, resolution, turns, citations }) {
 
   const genAI = new GoogleGenerativeAI(key);
   const model = genAI.getGenerativeModel({
-    model: 'gemini-1.5-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.5,
-      maxOutputTokens: 1500,
+      maxOutputTokens: 3500,
     },
   });
 
