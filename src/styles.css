@@ -83,12 +83,15 @@ body {
 
 /* View visibility */
 .app-view {
-  display: none;
+  display: none !important;
   opacity: 0;
-  transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .app-view.active-view {
-  display: block;
+  display: flex !important;
+  opacity: 1;
+}
+#view-report.active-view {
+  display: block !important;
   opacity: 1;
 }
 

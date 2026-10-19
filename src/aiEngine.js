@@ -69,25 +69,32 @@ export class DialecticAIEngine {
         const prompt = `
 You are participating in an elite academic/parliamentary dialectic debate.
 Motion / Resolution: "${topic}"
-Current Turn: Round ${roundNumber} of ${totalRounds}
-Your Identity: ${speakerRole === 'pro' ? 'Agent Pro (Affirmative Advocate)' : 'Agent Con (Negative Opponent)'}
+Current Discourse Round: Round ${roundNumber} of ${totalRounds}
+Your Stance & Identity: ${speakerRole === 'pro' ? 'Agent Pro (Affirmative Advocate - Defend Resolution)' : 'Agent Con (Negative Opponent - Challenge Resolution)'}
 
 Debate History so far:
-${history.map(h => `${h.speaker} (${h.role}): ${h.paragraphs.join(' ')}`).join('\n\n')}
+${history.map(h => `${h.speaker} (${h.role}): ${(Array.isArray(h.paragraphs) ? h.paragraphs : [h.paragraphs]).join(' ')}`).join('\n\n')}
 
-Citations Available:
+Verified Citations Available:
 ${citations.map(c => `[${c.tag}]: "${c.title}" - ${c.quote} (${c.source})`).join('\n')}
 
 Instructions:
-1. Deliver a rigorous 2-paragraph speech adhering to your assigned stance (${speakerRole === 'pro' ? 'AFFIRMATIVE' : 'NEGATIVE'}).
+1. You MUST structure your response into EXACTLY 2 or 3 distinct, substantive paragraphs (DO NOT merge into a single paragraph):
+   - Paragraph 1: Direct Clash & Core Assertion (address the opposing arguments directly and state your principled thesis).
+   - Paragraph 2: Empirical Warrant & Evidence (elaborate causal mechanisms and cite available evidence using [Ref #N] format).
+   - Paragraph 3: Systemic Impact & Strategic Weighing (explain why your point is decisive for this round).
 2. Cite existing references using format [Ref #X] where applicable.
-3. Target high logical coherence, empirical warrants, and direct clash with previous statements.
+3. Target high logical coherence, empirical warrants, and rigorous refutation.
 4. Return your output in strict JSON format:
 {
   "stage": "Descriptive Round Stage Title (e.g. Opening Motion, Structural Rebuttal, Empirical Clashing, Closing Summation)",
   "score": 8.9,
   "scoreNote": "Brief 1-sentence analytical assessment of this turn's warrant strength",
-  "paragraphs": ["Paragraph 1 text...", "Paragraph 2 text..."]
+  "paragraphs": [
+    "First paragraph text focusing on core clash and assertion...",
+    "Second paragraph text providing empirical warrants and citing [Ref #N]...",
+    "Third paragraph text evaluating systemic impact and strategic importance..."
+  ]
 }
 `;
 
@@ -99,7 +106,7 @@ Instructions:
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
-              temperature: 0.7,
+              temperature: 0.72,
               responseMimeType: "application/json"
             }
           })
@@ -110,15 +117,19 @@ Instructions:
           const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (rawText) {
             const parsed = JSON.parse(rawText);
+            let paragraphs = parsed.paragraphs;
+            if (!Array.isArray(paragraphs)) {
+              paragraphs = typeof rawText === 'string' ? rawText.split(/\n\s*\n|\n+/) : [rawText];
+            }
             return {
               round: roundNumber,
               speaker: speakerRole === 'pro' ? 'Agent Pro' : 'Agent Con',
               role: speakerRole === 'pro' ? 'Affirmative' : 'Negative',
               stance: speakerRole,
               stage: parsed.stage || (speakerRole === 'pro' ? 'Affirmative Argument' : 'Negative Rebuttal'),
-              score: parsed.score || (8.5 + (Math.random() * 1.0)),
+              score: Number((parsed.score || (8.5 + (Math.random() * 1.0))).toFixed(1)),
               scoreNote: parsed.scoreNote || 'Direct epistemic clash with substantiated warrants',
-              paragraphs: parsed.paragraphs || [rawText]
+              paragraphs: paragraphs
             };
           }
         }
@@ -133,42 +144,53 @@ Instructions:
 
   synthesizeProceduralTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations }) {
     const isPro = speakerRole === 'pro';
-    const isFinal = roundNumber >= totalRounds - 1;
-    const isOpening = roundNumber <= 2;
+    const isFinal = roundNumber >= totalRounds;
+    const isOpening = roundNumber <= 1;
 
     const stages = isPro 
-      ? ['Opening Motion', 'Empirical Defense', 'Structural Expansion', 'Core Warrant Synthesis', 'Closing Affirmation']
-      : ['Initial Rebuttal', 'Fiscal & Counter-Evidence', 'Systemic Critique', 'Defeat of Affirmative Claim', 'Closing Summation'];
+      ? ['Opening Framework', 'Empirical Defense', 'Structural Expansion', 'Core Warrant Synthesis', 'Closing Affirmation']
+      : ['Initial Rebuttal', 'Fiscal Counter-Warrant', 'Systemic Critique', 'Defeat of Affirmative Claim', 'Closing Summation'];
     
     const stage = stages[Math.min(stages.length - 1, Math.floor((roundNumber - 1) / 2))];
-    const score = Number((8.2 + Math.random() * 1.4).toFixed(1));
+    const score = Number((8.4 + Math.random() * 1.2).toFixed(1));
 
-    const refTag = citations.length > 0 ? ` [${citations[Math.floor(Math.random() * citations.length)].tag}]` : '';
+    // Select stance-aligned citation if available
+    const stanceCitations = citations.filter(c => c.stance === speakerRole);
+    const selectedCitation = stanceCitations.length > 0 
+      ? stanceCitations[Math.floor(Math.random() * stanceCitations.length)]
+      : (citations.length > 0 ? citations[0] : null);
+    const refTag = selectedCitation ? ` [${selectedCitation.tag}]` : '';
 
-    let p1, p2;
+    let p1, p2, p3;
     if (isOpening) {
       if (isPro) {
-        p1 = `In evaluating "${topic}", the fundamental imperative rests on structural resilience. Rapid displacement in complex systems outpaces unguided market self-correction, producing systemic hysteresis.`;
-        p2 = `Without proactive statutory interventions${refTag}, downstream social externalities compound exponentially. Empirical literature establishes that targeted institutional insulation preserves aggregate productivity and human capital during volatile transitions.`;
+        p1 = `In evaluating "${topic}", the fundamental imperative rests on structural socioeconomic resilience. Rapid technological substitution in cognitive labor outpaces unguided market self-correction, producing systemic hysteresis across regional labor forces.`;
+        p2 = `Without proactive statutory interventions${refTag}, downstream negative externalities compound exponentially. Empirical literature establishes that targeted institutional insulation preserves aggregate productivity and stabilizes human capital during volatile labor market transitions.`;
+        p3 = `Therefore, the affirmative framework establishes that unconditional baseline security is not merely a social luxury, but an indispensable prerequisite for sustainable economic continuity in the machine intelligence era.`;
       } else {
-        p1 = `The affirmative framework assumes centralized equilibrium forecasting that historical evidence repeatedly refutes. Mandating comprehensive intervention distorts allocative efficiency and suppresses adaptive human problem-solving.`;
-        p2 = `Furthermore, unintended fiscal feedback loops${refTag} introduce acute supply bottlenecks in critical infrastructure. True resilience emerges not from bureaucratic mandates, but from dynamic, localized market adaptations.`;
+        p1 = `The affirmative framework assumes centralized equilibrium forecasting that historical economic evidence repeatedly refutes. Mandating categorical welfare entitlements distorts allocative efficiency and suppresses adaptive, decentralized human problem-solving.`;
+        p2 = `Furthermore, unintended fiscal feedback loops${refTag} introduce acute supply bottlenecks into critical infrastructure sectors. True resilience emerges not from bureaucratic statutory mandates, but from dynamic, localized market adjustments and skill redeployment.`;
+        p3 = `Consequently, the opposition urges the panel to reject broad entitlement mandates that dilute productivity incentives and risk unmanageable sovereign liabilities.`;
       }
     } else if (isFinal) {
       if (isPro) {
-        p1 = `In our closing synthesis, the affirmative has proven that unchecked negative externalities under "${topic}" impose an unacceptable systemic drag that individual actors cannot hedge alone.`;
-        p2 = `The negative’s laissez-faire stance cedes collective responsibility to chaotic market volatility. We urge an adjudicative verdict that affirms proactive, evidence-based institutional stabilization${refTag}.`;
+        p1 = `In our closing synthesis, the affirmative has proven that unchecked displacement externalities under "${topic}" impose an intolerable systemic drag that individual workers cannot hedge alone.`;
+        p2 = `The opposition’s laissez-faire stance cedes collective responsibility to chaotic market volatility. Rigorous empirical evidence${refTag} unequivocally confirms that statutory income guarantees maintain household purchasing capacity without suppressing labor market participation.`;
+        p3 = `We urge an adjudicative verdict that affirms proactive, evidence-based institutional stabilization and establishes human flourishing as the core purpose of economic policy.`;
       } else {
-        p1 = `The opposition has systematically demonstrated that the affirmative remedy creates more profound moral hazard and fiscal insolvency than the localized frictions it purports to heal.`;
-        p2 = `Preserving voluntary institutional flexibility remains civilization’s greatest defense against centralized governance failure. The panel must render a verdict for the negative.`;
+        p1 = `The opposition has systematically demonstrated that the affirmative remedy creates more profound moral hazard and fiscal insolvency than the localized transition frictions it purports to heal.`;
+        p2 = `Preserving voluntary institutional flexibility and active labor market policies${refTag} remains civilization’s greatest defense against centralized governance failure and stagflationary sovereign burdens.`;
+        p3 = `Because the affirmative has failed to demonstrate fiscal feasibility or long-term efficiency, the panel must render an unequivocal verdict for the negative.`;
       }
     } else {
       if (isPro) {
-        p1 = `The negative’s characterization relies on static assumptions of capital reallocation. When inflection points occur non-linearly, statutory backstops are the sole guarantee of demand continuity${refTag}.`;
-        p2 = `Rejecting these stabilization mechanisms surrenders vulnerable economic participants to irreversible structural attrition. Our proposed framework guarantees sustainable equilibrium.`;
+        p1 = `The negative’s characterization relies on static assumptions of capital reallocation. When inflection points occur non-linearly, statutory backstops are the sole guarantee of aggregate demand continuity.`;
+        p2 = `Rejecting these stabilization mechanisms${refTag} surrenders vulnerable economic participants to irreversible structural attrition, undermining both domestic purchasing power and human agency.`;
+        p3 = `Our proposed model captures technological dividends at the frontier while distributing risk-mitigating baselines across society, ensuring stable long-term equilibrium.`;
       } else {
-        p1 = `The affirmative continues to evade the core issue of moral hazard and runaway sovereign liabilities. Allocating resources via statutory fiat inevitably starves productive R&D sectors${refTag}.`;
-        p2 = `Empirical evidence consistently favors targeted conditional incentives over broad categorical mandates. The affirmative’s syllogism remains unproven.`;
+        p1 = `The affirmative continues to evade the central issue of moral hazard and runaway sovereign balance-sheet liabilities. Allocating resources via blanket statutory fiat inevitably starves productive R&D sectors.`;
+        p2 = `Empirical evidence consistently favors targeted conditional incentives and active retraining frameworks${refTag} over uncoupled categorical dividends that fuel inflationary surges.`;
+        p3 = `The affirmative’s core syllogism remains unproven; distorting capital allocations cannot generate authentic organic prosperity.`;
       }
     }
 
@@ -182,7 +204,7 @@ Instructions:
       scoreNote: isPro 
         ? 'Precise epistemic warrants defending resolution parameters' 
         : 'Penetrating critique challenging affirmative fiscal assumptions',
-      paragraphs: [p1, p2]
+      paragraphs: [p1, p2, p3]
     };
   }
 

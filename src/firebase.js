@@ -66,19 +66,12 @@ async function signInWithGoogle() {
     const result = await mods.authMod.signInWithPopup(auth, googleProvider);
     return {
       uid: result.user.uid,
-      displayName: result.user.displayName || 'Debate Moderator',
+      displayName: result.user.displayName || result.user.email?.split('@')[0] || 'User',
       email: result.user.email,
       photoURL: result.user.photoURL,
     };
   }
-
-  // Graceful local demo fallback
-  return {
-    uid: 'user_moderator_alex',
-    displayName: 'Alex Morgan',
-    email: 'alex.morgan@debateco.ai',
-    photoURL: null,
-  };
+  throw new Error('Google Sign-In is unavailable. Please verify Firebase client credentials.');
 }
 
 async function signOutUser() {
@@ -102,15 +95,22 @@ async function getIdToken() {
 function onAuthChange(callback) {
   loadFirebaseModules().then(mods => {
     if (mods && auth) {
-      mods.authMod.onAuthStateChanged(auth, callback);
-    } else {
-      callback({
-        uid: 'user_moderator_alex',
-        displayName: 'Alex Morgan',
-        email: 'alex.morgan@debateco.ai',
+      mods.authMod.onAuthStateChanged(auth, (user) => {
+        if (user) {
+          callback({
+            uid: user.uid,
+            displayName: user.displayName || user.email?.split('@')[0] || 'User',
+            email: user.email,
+            photoURL: user.photoURL,
+          });
+        } else {
+          callback(null);
+        }
       });
+    } else {
+      callback(null);
     }
-  });
+  }).catch(() => callback(null));
   return () => {};
 }
 

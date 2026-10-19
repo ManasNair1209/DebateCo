@@ -37,17 +37,18 @@ async function startDebateEngine(sessionId, config, userId) {
   // Signal that we're running
   activeEngines.set(sessionId, { stopped: false, paused: false });
 
-  console.log(`▶ Debate engine started: ${sessionId} (${config.totalRounds} rounds)`);
+  console.log(`▶ Debate engine started: ${sessionId} (${config.totalRounds} rounds = ${config.totalRounds * 2} turns)`);
 
   try {
-    const existingTurnsSnap = await turnsRef.orderBy('roundNumber').get();
+    const existingTurnsSnap = await turnsRef.orderBy('turnIndex').get().catch(() => turnsRef.orderBy('roundNumber').get());
     let history = existingTurnsSnap.docs.map(d => d.data());
-    let startRound = history.length + 1;
+    const totalTurns = config.totalRounds * 2;
+    let startTurn = history.length;
 
-    for (let round = startRound; round <= config.totalRounds; round++) {
+    for (let turnIndex = startTurn; turnIndex < totalTurns; turnIndex++) {
       const engine = activeEngines.get(sessionId);
       if (!engine || engine.stopped) {
-        console.log(`⏹ Engine stopped at round ${round} for session ${sessionId}`);
+        console.log(`⏹ Engine stopped at turn ${turnIndex + 1} for session ${sessionId}`);
         break;
       }
 
@@ -61,11 +62,14 @@ async function startDebateEngine(sessionId, config, userId) {
       }
       if (engine.stopped) break;
 
-      const speakerRole = round % 2 !== 0 ? 'pro' : 'con';
+      const round = Math.floor(turnIndex / 2) + 1;
+      const speakerRole = turnIndex % 2 === 0 ? 'pro' : 'con';
 
-      // Mark session with current synthesizing round
+      // Mark session with current synthesizing round & turn
       await sessionRef.update({
         currentRound: round,
+        turnIndex: turnIndex + 1,
+        totalTurns,
         synthesisingRole: speakerRole,
         status: 'ACTIVE',
       });
@@ -78,12 +82,14 @@ async function startDebateEngine(sessionId, config, userId) {
           resolution: config.resolution,
           roundNumber: round,
           totalRounds: config.totalRounds,
+          turnIndex: turnIndex + 1,
+          totalTurns,
           speakerRole,
           history,
           citations: config.citations || [],
         });
       } catch (genErr) {
-        console.error(`Gemini error on round ${round}:`, genErr.message);
+        console.error(`Gemini error on turn ${turnIndex + 1} (Round ${round}):`, genErr.message);
         // Write an error turn so UI doesn't hang
         turn = buildFallbackTurn(round, speakerRole, config);
       }
@@ -91,12 +97,14 @@ async function startDebateEngine(sessionId, config, userId) {
       // Write completed turn to Firestore — client onSnapshot fires immediately
       const turnDoc = {
         ...turn,
+        roundNumber: round,
+        turnIndex: turnIndex + 1,
         sessionId,
         createdAt: FieldValue.serverTimestamp(),
         aiGenerated: true,
       };
       await turnsRef.add(turnDoc);
-      history.push(turn);
+      history.push(turnDoc);
 
       // Brief natural pause between turns (simulates real debate pacing)
       await sleep(1200);
