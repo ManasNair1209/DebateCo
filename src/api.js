@@ -135,7 +135,7 @@ export const reportApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `DebateCo-Report-${sessionId.slice(0, 8)}.md`;
+    a.download = `DEBATECO-Report-${sessionId.slice(0, 8)}.md`;
     a.click();
     URL.revokeObjectURL(url);
   },

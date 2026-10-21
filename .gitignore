@@ -84,3 +84,14 @@ public.key
 uploads/
 tmp/
 public/uploads/
+
+# Firebase & GCP Credentials / Artifacts
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+*serviceAccountKey*.json
+*firebase-adminsdk*.json
+*service-account*.json
+credentials.json
+
