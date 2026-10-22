@@ -132,16 +132,29 @@ export class DialecticAIEngine {
    * Generates a dynamic turn using Gemini API if key is available,
    * otherwise falls back to intelligent dialectic synthesis.
    */
-  async generateDynamicTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations }) {
+  async generateDynamicTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations, poi }) {
     if (this.apiKey) {
       try {
         const isPro = speakerRole === 'pro';
+
+        let poiSection = '';
+        if (poi) {
+          poiSection = `
+URGENT - MODERATOR INTERVENTION (Point of Information):
+The human debate adjudicator / moderator just formally intervened with the following Point of Information:
+"${poi}"
+
+MANDATORY POI INSTRUCTION:
+You MUST directly address, confront, or synthesize this moderator intervention in the very first sentence of your response. Explain how your empirical position accounts for or counters this specific point, then tie it back into your core thesis on "${topic}".
+`;
+        }
+
         const prompt = `
 You are an elite academic debater participating in a high-caliber formal debate.
 Motion / Resolution: "${topic}"
 Current Discourse Round: Round ${roundNumber} of ${totalRounds}
 Your Identity: ${isPro ? 'Agent Pro' : 'Agent Con'}
-
+${poiSection}
 Debate History so far:
 ${history.map(h => `${h.speaker}: ${(Array.isArray(h.paragraphs) ? h.paragraphs : [h.paragraphs]).join(' ')}`).join('\n\n')}
 
@@ -151,13 +164,13 @@ ${citations.map(c => `[${c.tag}]: "${c.title}" - ${c.quote} (${c.source})`).join
 Instructions:
 1. Provide a sharp, rigorously researched debate point. Limit your total speech to around 6 to 7 lines (approximately 80 to 110 words across 1 or 2 concise paragraphs).
 2. Ground every claim in empirical evidence or sound causal warrants. Cite relevant studies, findings, or references (e.g. [Ref #N] if available from citations, or name authoritative real-world empirical datasets/institutions).
-3. Be concise, precise, and direct. Avoid rhetorical filler, greetings, or meta-commentary ("Mr. Speaker", "I stand here today"). Dive immediately into substance.
+3. Be concise, precise, and direct. Avoid rhetorical filler, greetings, or meta-commentary ("Mr. Speaker", "I stand here today"). Dive immediately into substance.${poi ? ' Explicitly address the moderator POI in your opening line.' : ''}
 4. Directly clash with the opposing argument while defending your core thesis on "${topic}".
 5. Return your output in strict JSON format:
 {
-  "stage": "${isPro ? (roundNumber === 1 ? 'Opening Argument' : 'Affirmative Clash') : (roundNumber === 1 ? 'Initial Rebuttal' : 'Negative Clash')}",
+  "stage": "${poi ? 'Moderator POI Response' : (isPro ? (roundNumber === 1 ? 'Opening Argument' : 'Affirmative Clash') : (roundNumber === 1 ? 'Initial Rebuttal' : 'Negative Clash'))}",
   "score": 9.2,
-  "scoreNote": "Brief 1-sentence analytical assessment of this turn's warrant strength",
+  "scoreNote": "${poi ? 'Substantive integration of moderator intervention' : 'Brief 1-sentence analytical assessment of this turn warrant strength'}",
   "paragraphs": [
     "First paragraph (3 lines) stating the core researched thesis...",
     "Second paragraph (3-4 lines) providing empirical warrants, references, and decisive systemic impact..."
@@ -217,7 +230,8 @@ Instructions:
                   scoreNote: parsed.scoreNote || 'Direct clash with substantiated warrants',
                   paragraphs: paragraphs,
                   isAiGenerated: true,
-                  modelUsed: model
+                  modelUsed: model,
+                  addressedPoi: poi || null
                 };
               }
             } else {
@@ -237,10 +251,10 @@ Instructions:
     }
 
     // High quality procedural generation fallback if no key or offline
-    return this.synthesizeProceduralTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations });
+    return this.synthesizeProceduralTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations, poi });
   }
 
-  synthesizeProceduralTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations }) {
+  synthesizeProceduralTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations, poi }) {
     const isPro = speakerRole === 'pro';
     const isFinal = roundNumber >= totalRounds;
     const isOpening = roundNumber <= 1;
@@ -260,7 +274,12 @@ Instructions:
     const refTag = selectedCitation ? ` [${selectedCitation.tag}]` : '';
 
     let p1, p2;
-    if (isOpening) {
+    if (poi) {
+      p1 = isPro
+        ? `Addressing the moderator's Point of Information ("${poi}"), the affirmative affirms that empirical adaptations directly substantiate our baseline argument rather than detracting from it.`
+        : `Regarding the moderator's Point of Information ("${poi}"), the negative notes that this intervention precisely exposes the uncalculated downstream friction and resource burdens in the affirmative position.`;
+      p2 = `Empirical scrutiny confirms that incorporating this insight${refTag} further clarifies the fundamental trade-offs governing "${topic}". Balanced evaluation decisively supports our dialectic stance.`;
+    } else if (isOpening) {
       if (isPro) {
         p1 = `Affirming "${topic}" rests on fundamental ethical, systemic, and practical merits. Analyzing the core drivers behind this proposition demonstrates that affirmative adoption directly resolves structural harms embedded in the status quo.`;
         p2 = `Empirical scrutiny confirms that embracing "${topic}" produces decisive positive externalities${refTag}. Establishing clear standards ensures long-term systemic stability, mitigating compounding harms and advancing collective well-being across operational domains.`;
@@ -298,7 +317,8 @@ Instructions:
         : `Critical refutation addressing core assertions of "${topic}"`,
       paragraphs: [p1, p2].filter(Boolean),
       isFallback: true,
-      fallbackReason: this.lastError || 'Procedural dialectic synthesis active'
+      fallbackReason: this.lastError || 'Procedural dialectic synthesis active',
+      addressedPoi: poi || null
     };
   }
 
@@ -347,11 +367,28 @@ Instructions:
       utterance.rate = 1.02;
     }
 
+    let completed = false;
+    const handleComplete = (e) => {
+      if (completed) return;
+      completed = true;
+      this.activeUtterance = null;
+      if (onEnd) onEnd(e);
+    };
+
+    utterance.onend = handleComplete;
+    utterance.onerror = (err) => {
+      console.warn('[DebateCo TTS] Utterance finished or cancelled:', err);
+      handleComplete(err);
+    };
+
     if (onStart) utterance.onstart = onStart;
-    if (onEnd) utterance.onend = onEnd;
 
     this.activeUtterance = utterance;
     window.speechSynthesis.speak(utterance);
+  }
+
+  isSpeaking() {
+    return !!(this.speechSynthesisEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking);
   }
 
   stopSpeech() {

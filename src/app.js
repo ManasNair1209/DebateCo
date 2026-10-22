@@ -27,10 +27,12 @@ class DebateCoApp {
     this.currentRound = 0;
     this.recordedTurns = [];
     this.citedReferences = new Map();
-    this.isPaused = false;
-    this.isEnded = false;
     this.turnInterval = null;
-    this.turnDuration = 8000; // ms per turn in normal speed
+    this.nextTurnTimer = null;
+    this.speechSafetyTimer = null;
+    this.isIntervenePaused = false;
+    this.pendingPoi = null;
+    this.turnDuration = 7000; // ms per turn in normal speed when audio is off
     this.speedMultiplier = 1; // 1x, 2x, 4x
     this.ttsEnabled = false;
 
@@ -137,6 +139,30 @@ class DebateCoApp {
     });
 
     // POI (Point of Information / Moderator Intervention)
+    const poiInput = document.getElementById('poi-input');
+    poiInput?.addEventListener('input', () => {
+      if (this.isEnded) return;
+      const val = poiInput.value.trim();
+      if (val.length > 0) {
+        if (!this.isIntervenePaused) {
+          this.pauseForIntervention();
+        }
+      } else {
+        if (this.isIntervenePaused) {
+          this.resumeFromIntervention();
+        }
+      }
+    });
+
+    poiInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        poiInput.value = '';
+        if (this.isIntervenePaused) {
+          this.resumeFromIntervention();
+        }
+      }
+    });
+
     document.getElementById('poi-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       this.handlePoiSubmit();
@@ -620,24 +646,92 @@ class DebateCoApp {
     this.updateProgressIndicator(0, totalTurns, 1, this.totalRounds);
     this.updateTelemetry({ logos: 88, refutation: 82, citations: 0 });
 
+    this.clearTurnTimers();
     this.nextTurn();
-    this.scheduleNextTurn();
   }
 
-  scheduleNextTurn() {
-    clearInterval(this.turnInterval);
-    if (this.isPaused || this.isEnded) return;
+  clearTurnTimers() {
+    if (this.turnInterval) {
+      clearInterval(this.turnInterval);
+      this.turnInterval = null;
+    }
+    if (this.nextTurnTimer) {
+      clearTimeout(this.nextTurnTimer);
+      this.nextTurnTimer = null;
+    }
+    if (this.speechSafetyTimer) {
+      clearTimeout(this.speechSafetyTimer);
+      this.speechSafetyTimer = null;
+    }
+  }
 
-    const delay = this.turnDuration / this.speedMultiplier;
-    this.turnInterval = setInterval(() => {
-      if (!this.isPaused && !this.isEnded) {
-        this.nextTurn();
-      }
-    }, delay);
+  scheduleNextTurnAfterSpeech(turnData) {
+    this.clearTurnTimers();
+
+    if (this.isPaused || this.isEnded || this.isIntervenePaused) {
+      return;
+    }
+
+    const totalTurns = this.totalRounds * 2;
+    if (this.recordedTurns.length >= totalTurns) {
+      this.nextTurnTimer = setTimeout(() => this.endDebate(), 2200);
+      return;
+    }
+
+    if (this.ttsEnabled) {
+      const speechText = (turnData.paragraphs || []).join(' ');
+
+      let advanceTriggered = false;
+      const advanceToNext = () => {
+        if (advanceTriggered) return;
+        advanceTriggered = true;
+        this.clearTurnTimers();
+        if (this.isPaused || this.isEnded || this.isIntervenePaused) return;
+
+        // Natural breath pause between speeches (scaled by speed multiplier)
+        const pauseDelay = Math.max(800, 1500 / this.speedMultiplier);
+        this.nextTurnTimer = setTimeout(() => {
+          if (!this.isPaused && !this.isEnded && !this.isIntervenePaused) {
+            this.nextTurn();
+          }
+        }, pauseDelay);
+      };
+
+      // Speak text with distinct voice and advance ONLY when audio completes!
+      aiEngine.speakText(
+        speechText,
+        turnData.speaker,
+        () => {
+          this.updateStatus(`Speaking: ${turnData.speaker}`, 'running');
+        },
+        () => {
+          this.updateStatus('Streaming', 'running');
+          advanceToNext();
+        }
+      );
+
+      // Safety timeout: If browser speech synthesis fails to fire onend, advance safely
+      const wordCount = speechText.split(/\s+/).length;
+      const estimatedAudioMs = Math.max(6000, ((wordCount * 550) / this.speedMultiplier) + 4000);
+      this.speechSafetyTimer = setTimeout(() => {
+        if (!advanceTriggered && !this.isPaused && !this.isEnded && !this.isIntervenePaused) {
+          advanceToNext();
+        }
+      }, estimatedAudioMs);
+
+    } else {
+      // Voice is off: wait normal reading delay based on text length and speed
+      const readingDelay = Math.max(3500, (this.turnDuration || 7000) / this.speedMultiplier);
+      this.nextTurnTimer = setTimeout(() => {
+        if (!this.isPaused && !this.isEnded && !this.isIntervenePaused) {
+          this.nextTurn();
+        }
+      }, readingDelay);
+    }
   }
 
   async nextTurn(forceStep = false) {
-    if ((this.isPaused && !forceStep) || this.isEnded) {
+    if ((this.isPaused && !forceStep) || this.isEnded || (this.isIntervenePaused && !forceStep)) {
       return;
     }
 
@@ -653,12 +747,15 @@ class DebateCoApp {
     const isPro = (turnIndex % 2 === 0);
     const speakerRole = isPro ? 'pro' : 'con';
 
+    const poiToAddress = this.pendingPoi;
+    this.pendingPoi = null; // consume it for this turn
+
     // Show typing / synthesizing indicator with left/right alignment
-    this.showTypingIndicator(isPro);
+    this.showTypingIndicator(isPro, poiToAddress ? `Synthesizing response to Moderator POI...` : null);
 
     // Get turn data: pre-authored or dynamic via Gemini
     let turnData;
-    if (this.selectedTopic.turns && this.selectedTopic.turns[turnIndex]) {
+    if (this.selectedTopic.turns && this.selectedTopic.turns[turnIndex] && !poiToAddress) {
       turnData = { ...this.selectedTopic.turns[turnIndex] };
     } else {
       turnData = await aiEngine.generateDynamicTurn({
@@ -667,11 +764,16 @@ class DebateCoApp {
         totalRounds: this.totalRounds,
         speakerRole,
         history: this.recordedTurns,
-        citations: this.selectedTopic.citations || []
+        citations: this.selectedTopic.citations || [],
+        poi: poiToAddress
       });
     }
 
     this.removeTypingIndicator();
+
+    if (poiToAddress) {
+      turnData.addressedPoi = poiToAddress;
+    }
 
     // Normalize turn properties
     turnData.round = currentRound;
@@ -679,7 +781,9 @@ class DebateCoApp {
     turnData.role = isPro ? 'Affirmative' : 'Negative';
     turnData.stance = speakerRole;
     turnData.score = turnData.score || Number((8.4 + Math.random() * 1.2).toFixed(1));
-    turnData.stage = turnData.stage || (isPro ? (currentRound === 1 ? 'Opening Framework' : 'Affirmative Contention') : (currentRound === 1 ? 'Initial Rebuttal' : 'Negative Clash'));
+    turnData.stage = poiToAddress 
+      ? 'Moderator POI Response' 
+      : (turnData.stage || (isPro ? (currentRound === 1 ? 'Opening Framework' : 'Affirmative Contention') : (currentRound === 1 ? 'Initial Rebuttal' : 'Negative Clash')));
     turnData.paragraphs = this.formatParagraphs(turnData);
 
     // Extract citations referenced in this statement
@@ -732,11 +836,6 @@ class DebateCoApp {
     this.recordedTurns.push(turnData);
     this.appendTurnCard(turnData, turnCitations);
 
-    // Audio TTS Speech if enabled (Dual-Voice for Agent Pro vs Agent Con)
-    if (this.ttsEnabled) {
-      aiEngine.speakText(turnData.paragraphs.join(' '), turnData.speaker);
-    }
-
     // Telemetry updates
     const dynamicLogos = Number((86 + (currentRound * 1.5) + (Math.random() * 2)).toFixed(1));
     const dynamicRef = Number((80 + (currentRound * 1.8) + (Math.random() * 3)).toFixed(1));
@@ -749,8 +848,19 @@ class DebateCoApp {
     this.updateProgressIndicator(this.recordedTurns.length, totalTurns, currentRound, this.totalRounds);
 
     if (this.recordedTurns.length >= totalTurns) {
-      setTimeout(() => this.endDebate(), 2200);
+      this.clearTurnTimers();
+      if (this.ttsEnabled) {
+        aiEngine.speakText(turnData.paragraphs.join(' '), turnData.speaker, null, () => {
+          setTimeout(() => this.endDebate(), 1500);
+        });
+      } else {
+        setTimeout(() => this.endDebate(), 2200);
+      }
+      return;
     }
+
+    // Schedule next turn: Waits for audio completion if Voice is On!
+    this.scheduleNextTurnAfterSpeech(turnData);
   }
 
   formatParagraphs(turnData) {
@@ -790,10 +900,12 @@ class DebateCoApp {
     return flattened.length > 0 ? flattened : ['Argument recorded for dialectic synthesis.'];
   }
 
-  showTypingIndicator(isPro) {
+  showTypingIndicator(isPro, customMessage = null) {
     this.removeTypingIndicator();
     const chatThread = document.getElementById('chat-thread');
     if (!chatThread) return;
+
+    const label = customMessage || `${isPro ? 'Agent Pro' : 'Agent Con'} is researching &amp; synthesizing argument...`;
 
     const indicator = document.createElement('div');
     indicator.id = 'typing-indicator-node';
@@ -805,7 +917,7 @@ class DebateCoApp {
           : 'bg-emerald-50/80 border-emerald-200 text-emerald-800 rounded-tr-sm'
       }">
         <span class="w-2 h-2 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'} animate-ping"></span>
-        <span>${isPro ? 'Agent Pro' : 'Agent Con'} is researching &amp; synthesizing argument...</span>
+        <span>${label}</span>
         <div class="speech-wave ml-auto">
           <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
           <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
@@ -917,6 +1029,12 @@ class DebateCoApp {
             } shadow-2xs">
               Score: ${turn.score} / 10
             </span>
+            ${turn.addressedPoi ? `
+              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1 shadow-2xs" title="Explicitly incorporates moderator intervention">
+                <span class="material-symbols-outlined text-[14px] text-amber-600">record_voice_over</span>
+                <span>Addressed POI</span>
+              </span>
+            ` : ''}
           </div>
         </div>
 
@@ -1042,12 +1160,37 @@ class DebateCoApp {
   /* --------------------------------------------------------------------------
      Moderator POI (Point of Information) Intervention
      -------------------------------------------------------------------------- */
+  pauseForIntervention() {
+    if (this.isEnded) return;
+    this.isIntervenePaused = true;
+    this.clearTurnTimers();
+    aiEngine.stopSpeech();
+    this.updateStatus('Paused (Moderator drafting POI...)', 'paused');
+  }
+
+  resumeFromIntervention() {
+    if (this.isEnded) return;
+    this.isIntervenePaused = false;
+    if (!this.isPaused) {
+      this.updateStatus('Streaming', 'running');
+      const lastTurn = this.recordedTurns[this.recordedTurns.length - 1];
+      if (lastTurn) {
+        this.scheduleNextTurnAfterSpeech(lastTurn);
+      } else {
+        this.nextTurn();
+      }
+    }
+  }
+
   handlePoiSubmit() {
     const input = document.getElementById('poi-input');
     const text = input?.value.trim();
     if (!text) return;
 
     input.value = '';
+    this.isIntervenePaused = false;
+    this.pendingPoi = text; // Passed to the next agent!
+
     const chatThread = document.getElementById('chat-thread');
     if (!chatThread) return;
 
@@ -1056,27 +1199,50 @@ class DebateCoApp {
       debateApi.poi(this.sessionId, text).catch(e => console.warn('Backend POI sync bypassed:', e.message));
     }
 
+    // Detect target
+    const lower = text.toLowerCase();
+    let targetPill = 'Direct Intervention';
+    if (lower.includes('pro') && !lower.includes('con')) {
+      targetPill = 'Target: Agent Pro';
+    } else if (lower.includes('con') && !lower.includes('pro')) {
+      targetPill = 'Target: Agent Con';
+    }
+
     const poiNode = document.createElement('div');
-    poiNode.className = 'flex flex-col items-center my-3 w-full';
+    poiNode.className = 'flex flex-col items-center my-3.5 w-full animate-in fade-in zoom-in-95 duration-200';
     poiNode.innerHTML = `
-      <div class="max-w-xl w-full p-3.5 rounded-xl border border-amber-300 bg-amber-50/90 shadow-xs flex items-start gap-3">
-        <span class="material-symbols-outlined text-amber-600 mt-0.5">priority_high</span>
+      <div class="max-w-2xl w-full p-4 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50/95 via-amber-50/80 to-white shadow-xs flex items-start gap-3 font-sans">
+        <div class="w-8 h-8 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[19px]">record_voice_over</span>
+        </div>
         <div class="flex-1 text-xs">
-          <div class="flex items-center justify-between font-bold text-amber-900 mb-1">
-            <span>Moderator Intervention • Point of Information</span>
-            <span class="font-sans font-semibold text-xs text-amber-800">${this.user.name}</span>
+          <div class="flex items-center justify-between font-bold text-amber-900 mb-1 flex-wrap gap-2">
+            <span class="text-xs uppercase tracking-wider">Moderator Intervention • Point of Information</span>
+            <span class="font-sans font-semibold text-[11px] text-amber-800 bg-amber-100/90 px-2.5 py-0.5 rounded-full border border-amber-200">${targetPill}</span>
           </div>
-          <p class="text-slate-800 leading-relaxed font-medium">“${text}”</p>
+          <p class="text-slate-900 leading-relaxed font-medium text-xs sm:text-sm">“${text}”</p>
+          <span class="text-[10.5px] text-amber-700 block mt-1 italic font-sans">Submitted by Moderator • Next agent response will directly address this challenge</span>
         </div>
       </div>
     `;
     chatThread.appendChild(poiNode);
     chatThread.scrollTop = chatThread.scrollHeight;
 
+    // Re-enable running state and trigger immediate response turn
+    this.isPaused = false;
+    this.updateStatus('Streaming (Synthesizing POI Response)', 'running');
+    const icon = document.getElementById('icon-pause-play');
+    const playText = document.getElementById('text-pause-play');
+    if (icon) icon.textContent = 'pause';
+    if (playText) playText.textContent = 'Pause';
+
+    this.clearTurnTimers();
+    aiEngine.stopSpeech();
+
     // Trigger immediate responsive turn addressing POI
     setTimeout(() => {
-      this.nextTurn();
-    }, 1200);
+      this.nextTurn(true);
+    }, 600);
   }
 
   /* --------------------------------------------------------------------------
@@ -1096,7 +1262,7 @@ class DebateCoApp {
     const text = document.getElementById('text-pause-play');
 
     if (this.isPaused) {
-      clearInterval(this.turnInterval);
+      this.clearTurnTimers();
       aiEngine.stopSpeech();
       if (icon) icon.textContent = 'play_arrow';
       if (text) text.textContent = 'Resume';
@@ -1105,12 +1271,18 @@ class DebateCoApp {
       if (icon) icon.textContent = 'pause';
       if (text) text.textContent = 'Pause';
       this.updateStatus('Streaming', 'running');
-      this.scheduleNextTurn();
+      const lastTurn = this.recordedTurns[this.recordedTurns.length - 1];
+      if (lastTurn) {
+        this.scheduleNextTurnAfterSpeech(lastTurn);
+      } else {
+        this.nextTurn();
+      }
     }
   }
 
   stepNextTurn() {
     if (this.isEnded) return;
+    this.clearTurnTimers();
     aiEngine.stopSpeech();
     this.nextTurn(true);
   }
@@ -1125,7 +1297,10 @@ class DebateCoApp {
       this.speedMultiplier = 1;
     }
     if (btn) btn.textContent = `${this.speedMultiplier}x Speed`;
-    this.scheduleNextTurn();
+    const lastTurn = this.recordedTurns[this.recordedTurns.length - 1];
+    if (lastTurn && !this.isPaused && !this.isEnded && !this.isIntervenePaused) {
+      this.scheduleNextTurnAfterSpeech(lastTurn);
+    }
   }
 
   toggleTTS() {
@@ -1142,10 +1317,10 @@ class DebateCoApp {
       }
       if (label) label.textContent = 'Voice: On';
 
-      // If turning voice on during a debate, immediately narrate the latest turn
-      if (this.recordedTurns && this.recordedTurns.length > 0) {
+      // Read aloud latest rendered turn and schedule next turn after audio finishes
+      if (this.recordedTurns && this.recordedTurns.length > 0 && !this.isPaused && !this.isEnded && !this.isIntervenePaused) {
         const latestTurn = this.recordedTurns[this.recordedTurns.length - 1];
-        aiEngine.speakText(latestTurn.paragraphs.join(' '), latestTurn.speaker);
+        this.scheduleNextTurnAfterSpeech(latestTurn);
       }
     } else {
       if (btn) btn.classList.remove('bg-blue-50', 'text-blue-700', 'border-blue-300');
@@ -1154,11 +1329,17 @@ class DebateCoApp {
         icon.classList.remove('text-blue-600');
       }
       if (label) label.textContent = 'Voice: Off';
+
+      aiEngine.stopSpeech();
+      if (!this.isPaused && !this.isEnded && !this.isIntervenePaused && this.recordedTurns.length > 0) {
+        const latestTurn = this.recordedTurns[this.recordedTurns.length - 1];
+        this.scheduleNextTurnAfterSpeech(latestTurn);
+      }
     }
   }
 
   endDebate() {
-    clearInterval(this.turnInterval);
+    this.clearTurnTimers();
     aiEngine.stopSpeech();
     this.isEnded = true;
     this.isPaused = true;
