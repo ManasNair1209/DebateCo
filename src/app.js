@@ -99,7 +99,7 @@ class DebateCoApp {
     document.getElementById('gemini-key')?.addEventListener('input', () => {
       const badge = document.getElementById('key-status-badge');
       if (badge) {
-        badge.className = 'flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-mono text-[11px] font-semibold border border-slate-200';
+        badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500 font-sans text-xs font-semibold border border-slate-200';
         badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span><span>Not Verified</span>`;
       }
     });
@@ -316,8 +316,16 @@ class DebateCoApp {
       modal.classList.remove('hidden');
       modal.classList.add('flex');
       const keyInput = document.getElementById('gemini-key');
-      if (keyInput && !keyInput.value && aiEngine.getApiKey()) {
-        keyInput.value = aiEngine.getApiKey();
+      const activeKey = aiEngine.getApiKey();
+      if (keyInput && !keyInput.value && activeKey) {
+        keyInput.value = activeKey;
+      }
+      if (keyInput && keyInput.value) {
+        const badge = document.getElementById('key-status-badge');
+        if (badge) {
+          badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-sans text-xs font-semibold border border-emerald-200';
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>Active Key</span>`;
+        }
       }
       const topicInput = document.getElementById('debate-topic');
       if (topicInput && !topicInput.value && this.selectedTopic) {
@@ -397,30 +405,40 @@ class DebateCoApp {
 
     if (!btn || !badge) return;
 
+    if (!key) {
+      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-sans text-xs font-semibold border border-rose-200';
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>Key Required</span>`;
+      return;
+    }
+
     btn.disabled = true;
     btn.innerHTML = `<span class="material-symbols-outlined text-[16px] animate-spin">refresh</span><span>Verifying...</span>`;
 
     let res = null;
     try {
       res = await debateApi.validateKey(key);
-      aiEngine.setApiKey(key);
+      if (res && (res.valid || res.success)) {
+        aiEngine.setApiKey(key);
+      }
     } catch (e) {
       res = await aiEngine.testApiKey(key);
-      aiEngine.setApiKey(key);
     }
 
     btn.disabled = false;
     btn.innerHTML = `<span>Test Key</span>`;
 
-    const isValid = res?.valid ?? res?.success;
+    const isValid = (res?.valid === true) || (res?.success === true && !res?.isSimulated);
     const msg = res?.message || (isValid ? 'API Key verified' : 'Validation failed');
 
     if (isValid) {
-      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-mono text-[11px] font-semibold border border-emerald-200';
-      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>Ready</span>`;
+      aiEngine.setApiKey(key);
+      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-sans text-xs font-semibold border border-emerald-200';
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>Verified</span>`;
+      badge.title = msg;
     } else {
-      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-mono text-[11px] font-semibold border border-rose-200';
-      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>Invalid Key</span>`;
+      badge.className = 'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-sans text-xs font-semibold border border-rose-200';
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>${res?.isNetworkError ? 'Connection Error' : 'Invalid Key'}</span>`;
+      badge.title = msg;
     }
   }
 
@@ -439,14 +457,21 @@ class DebateCoApp {
       launchBtn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">sync</span><span>Synthesizing Dialectic Matrix...</span>`;
     }
 
+    // Always ensure the key from the input is saved!
+    const keyInput = document.getElementById('gemini-key');
+    const enteredKey = keyInput?.value.trim();
+    if (enteredKey) {
+      aiEngine.setApiKey(enteredKey);
+    }
+
     const customResolution = document.getElementById('debate-topic')?.value.trim();
-    if (customResolution && customResolution !== this.selectedTopic.resolution) {
-      // User entered a custom topic
+    if (customResolution && (!this.selectedTopic || customResolution !== this.selectedTopic.resolution)) {
+      // User entered a custom topic: clear out preset citations so it doesn't inherit UBI references!
       this.selectedTopic = {
         id: 'custom-' + Date.now(),
-        title: customResolution.substring(0, 36) + '...',
+        title: customResolution.substring(0, 36) + (customResolution.length > 36 ? '...' : ''),
         resolution: customResolution,
-        citations: this.selectedTopic.citations || [],
+        citations: [],
         turns: [],
         adjudication: null
       };
@@ -492,7 +517,7 @@ class DebateCoApp {
     container.innerHTML = `
       <div class="flex flex-col items-center justify-center py-12 text-slate-400 gap-2">
         <span class="material-symbols-outlined text-[36px] animate-spin text-blue-600">refresh</span>
-        <span class="text-xs font-mono">Fetching sessions from cloud database...</span>
+        <span class="text-xs font-sans font-medium">Fetching sessions from cloud database...</span>
       </div>
     `;
 
@@ -519,21 +544,21 @@ class DebateCoApp {
         const proScore = s.finalProScore || 88;
         const conScore = s.finalConScore || 84;
         return `
-          <div class="border border-slate-200 rounded-xl p-4 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-2.5">
+          <div class="border border-slate-200 rounded-xl p-4 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-2.5 font-sans">
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-sans font-bold uppercase ${
                   isEnded ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                 }">${s.status}</span>
-                <span class="text-xs text-slate-400 font-mono">${dateStr}</span>
+                <span class="text-xs text-slate-400 font-sans">${dateStr}</span>
               </div>
-              <span class="text-xs font-mono font-bold text-slate-700">${s.totalRounds} Rounds</span>
+              <span class="text-xs font-sans font-bold text-slate-700">${s.totalRounds} Rounds</span>
             </div>
             <p class="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">“${s.resolution}”</p>
             ${isEnded ? `
               <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
-                <span class="text-slate-600 font-mono font-medium">${s.verdict || `Affirmed (${proScore} to ${conScore})`}</span>
-                <div class="flex items-center gap-2 font-mono font-bold">
+                <span class="text-slate-600 font-sans font-medium">${s.verdict || `Affirmed (${proScore} to ${conScore})`}</span>
+                <div class="flex items-center gap-2 font-sans font-bold">
                   <span class="text-blue-600">Pro: ${proScore}</span>
                   <span class="text-slate-300">•</span>
                   <span class="text-emerald-600">Con: ${conScore}</span>
@@ -547,7 +572,7 @@ class DebateCoApp {
       container.innerHTML = `
         <div class="flex flex-col items-center justify-center py-10 text-slate-400 gap-2">
           <span class="material-symbols-outlined text-[36px] text-amber-500">cloud_off</span>
-          <p class="text-xs font-mono text-slate-600">Could not connect to database: ${err.message}</p>
+          <p class="text-xs font-sans text-slate-600">Could not connect to database: ${err.message}</p>
         </div>
       `;
     }
@@ -572,6 +597,17 @@ class DebateCoApp {
     this.isEnded = false;
     this.citedReferences = new Map();
 
+    // Reset controls
+    const icon = document.getElementById('icon-pause-play');
+    const text = document.getElementById('text-pause-play');
+    if (icon) icon.textContent = 'pause';
+    if (text) text.textContent = 'Pause';
+    const pauseBtn = document.getElementById('btn-pause-play');
+    if (pauseBtn) {
+      pauseBtn.disabled = false;
+      pauseBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+    }
+
     // Reset UI
     const chatThread = document.getElementById('chat-thread');
     if (chatThread) chatThread.innerHTML = '';
@@ -580,7 +616,7 @@ class DebateCoApp {
     this.renderReferences([]);
 
     const totalTurns = this.totalRounds * 2;
-    this.updateStatus('Session in progress', 'running');
+    this.updateStatus('Streaming', 'running');
     this.updateProgressIndicator(0, totalTurns, 1, this.totalRounds);
     this.updateTelemetry({ logos: 88, refutation: 82, citations: 0 });
 
@@ -600,7 +636,11 @@ class DebateCoApp {
     }, delay);
   }
 
-  async nextTurn() {
+  async nextTurn(forceStep = false) {
+    if ((this.isPaused && !forceStep) || this.isEnded) {
+      return;
+    }
+
     // 1 Round = 1 point from Pro and 1 from Con (2 turns per round)
     const totalTurns = this.totalRounds * 2;
     if (this.recordedTurns.length >= totalTurns) {
@@ -613,7 +653,7 @@ class DebateCoApp {
     const isPro = (turnIndex % 2 === 0);
     const speakerRole = isPro ? 'pro' : 'con';
 
-    // Show typing / synthesizing indicator
+    // Show typing / synthesizing indicator with left/right alignment
     this.showTypingIndicator(isPro);
 
     // Get turn data: pre-authored or dynamic via Gemini
@@ -758,19 +798,21 @@ class DebateCoApp {
 
     const indicator = document.createElement('div');
     indicator.id = 'typing-indicator-node';
-    indicator.className = `flex items-center gap-2 p-3.5 rounded-xl border text-xs font-semibold w-full shadow-2xs animate-in fade-in duration-200 ${
-      isPro
-        ? 'bg-blue-50/80 border-blue-200 text-blue-800'
-        : 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
-    }`;
+    indicator.className = `w-full flex ${isPro ? 'justify-start' : 'justify-end'} animate-in fade-in duration-200`;
     indicator.innerHTML = `
-      <span class="w-2.5 h-2.5 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'} animate-ping"></span>
-      <span>${isPro ? 'Agent Pro (Affirmative)' : 'Agent Con (Negative)'} is synthesizing structured dialectic argument...</span>
-      <div class="speech-wave ml-auto">
-        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
-        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
-        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
-        <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+      <div class="max-w-[90%] sm:max-w-[78%] flex items-center gap-2.5 p-3 rounded-2xl border text-xs font-semibold font-sans shadow-2xs ${
+        isPro
+          ? 'bg-blue-50/80 border-blue-200 text-blue-800 rounded-tl-sm'
+          : 'bg-emerald-50/80 border-emerald-200 text-emerald-800 rounded-tr-sm'
+      }">
+        <span class="w-2 h-2 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'} animate-ping"></span>
+        <span>${isPro ? 'Agent Pro' : 'Agent Con'} is researching &amp; synthesizing argument...</span>
+        <div class="speech-wave ml-auto">
+          <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+          <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+          <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+          <span class="speech-bar" style="background:${isPro ? '#2563eb' : '#059669'};"></span>
+        </div>
       </div>
     `;
     chatThread.appendChild(indicator);
@@ -788,46 +830,46 @@ class DebateCoApp {
 
     const isPro = turn.stance === 'pro';
     const card = document.createElement('div');
-    card.className = 'w-full animate-in fade-in slide-in-from-bottom-2 duration-300';
+    // Align conversation texts: Left for Pro, Right for Con
+    card.className = `w-full flex ${isPro ? 'justify-start' : 'justify-end'} animate-in fade-in slide-in-from-bottom-2 duration-300`;
 
     // Format paragraphs with interactive citations
     const formattedParagraphs = (turn.paragraphs || []).map(p => {
-      const interactiveP = p.replace(/\[(Ref\s*#?\s*\d+|ref-[a-z0-9-]+)\]/gi, (match) => {
+      const interactiveP = p.replace(/\[(Ref\s*#?\s*\d+|ref-[a-z0-9-]+|[A-Z][a-zA-Z\s&]+(?:,\s*\d{4})?)\]/gi, (match) => {
         const numMatch = match.match(/\d+/);
-        const refId = numMatch ? `ref-${numMatch[0]}` : match.replace(/[\[\]]/g, '').toLowerCase();
-        return `<button type="button" class="inline-flex items-center gap-1 font-mono font-bold mx-1 px-2 py-0.5 rounded text-xs transition-all border ${
+        const refId = numMatch ? `ref-${numMatch[0]}` : match.replace(/[\[\]]/g, '').toLowerCase().replace(/\s+/g, '-');
+        return `<button type="button" class="inline-flex items-center gap-1 font-sans font-semibold mx-1 px-2 py-0.5 rounded text-xs transition-all border ${
           isPro 
             ? 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100 hover:shadow-2xs' 
             : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 hover:shadow-2xs'
         }" onclick="window.debateCoApp.focusReference('${refId}')"><span class="material-symbols-outlined text-[13px]">open_in_new</span><span>${match}</span></button>`;
       });
-      return `<p class="text-[14.5px] sm:text-[15px] leading-relaxed text-slate-700 tracking-normal">${interactiveP}</p>`;
+      return `<p class="text-[14px] sm:text-[14.5px] leading-relaxed text-slate-800 font-sans tracking-normal">${interactiveP}</p>`;
     }).join('');
 
     // Referenced evidence box rendered under statement
     let evidenceHtml = '';
     if (turnCitations && turnCitations.length > 0) {
       evidenceHtml = `
-        <div class="mt-4 pt-3.5 border-t border-slate-200/80 flex flex-col gap-2">
-          <div class="flex items-center gap-1.5 text-xs font-bold font-mono text-slate-500 uppercase tracking-wider">
-            <span class="material-symbols-outlined text-[16px] ${isPro ? 'text-blue-600' : 'text-emerald-600'}">verified</span>
-            <span>Referenced Evidence in this Statement:</span>
+        <div class="mt-3 pt-2.5 border-t border-slate-200/80 flex flex-col gap-2 font-sans">
+          <div class="flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider">
+            <span class="material-symbols-outlined text-[15px] ${isPro ? 'text-blue-600' : 'text-emerald-600'}">verified</span>
+            <span>Referenced Evidence:</span>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-${Math.min(2, turnCitations.length)} gap-2.5">
+          <div class="grid grid-cols-1 md:grid-cols-${Math.min(2, turnCitations.length)} gap-2">
             ${turnCitations.map(c => `
-              <div class="p-3 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-1 text-xs cursor-pointer group" onclick="window.debateCoApp.focusReference('${c.id}')">
-                <div class="flex items-center justify-between">
-                  <span class="font-mono font-bold text-xs ${c.stance === 'pro' ? 'text-blue-700 bg-blue-50 border border-blue-200' : 'text-emerald-700 bg-emerald-50 border border-emerald-200'} px-2 py-0.5 rounded">
-                    ${c.tag}
+              <div class="p-3 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-1.5 text-xs cursor-pointer group font-sans border-l-3 ${
+                c.stance === 'pro' ? 'border-l-blue-600' : 'border-l-emerald-600'
+              }" onclick="window.debateCoApp.focusReference('${c.id}')">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="font-sans font-bold text-[11px] ${c.stance === 'pro' ? 'text-blue-700 bg-blue-50 border border-blue-200/80' : 'text-emerald-700 bg-emerald-50 border border-emerald-200/80'} px-2 py-0.5 rounded-md flex items-center gap-1 shadow-2xs">
+                    <span class="w-1.5 h-1.5 rounded-full ${c.stance === 'pro' ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
+                    <span>${c.tag}</span>
                   </span>
-                  <span class="text-[10px] text-slate-400 font-mono truncate max-w-[150px]">${c.source}</span>
+                  <span class="text-[11px] text-slate-500 font-sans truncate max-w-[160px] font-medium">${c.source}</span>
                 </div>
-                <h5 class="font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1">${c.title}</h5>
-                <p class="text-slate-600 italic text-[11px] line-clamp-2">“${c.quote}”</p>
-                <div class="flex items-center gap-1 text-[10px] text-blue-600 font-semibold pt-1 mt-auto">
-                  <span>View in Evidence Matrix</span>
-                  <span class="material-symbols-outlined text-[12px]">arrow_forward</span>
-                </div>
+                <h5 class="font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1 font-sans">${c.title}</h5>
+                <p class="text-slate-600 italic text-[11px] line-clamp-2 font-sans">“${c.quote}”</p>
               </div>
             `).join('')}
           </div>
@@ -836,58 +878,64 @@ class DebateCoApp {
     }
 
     card.innerHTML = `
-      <div class="w-full flex flex-col rounded-2xl border p-5 sm:p-6 transition-all ${
+      <div class="w-full max-w-[92%] sm:max-w-[78%] flex flex-col rounded-2xl border p-4 sm:p-5 transition-all shadow-xs ${
         isPro 
-          ? 'bg-gradient-to-br from-blue-50/40 via-white to-white border-blue-200/90 border-l-4 border-l-blue-600 shadow-2xs' 
-          : 'bg-gradient-to-br from-emerald-50/40 via-white to-white border-emerald-200/90 border-l-4 border-l-emerald-600 shadow-2xs'
+          ? 'bg-gradient-to-br from-blue-50/70 via-white to-white border-blue-200/90 rounded-tl-sm' 
+          : 'bg-gradient-to-br from-emerald-50/60 via-white to-white border-emerald-200/90 rounded-tr-sm'
       }">
         <!-- Card Top Bar -->
-        <div class="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 flex-wrap">
-          <div class="flex items-center gap-3">
-            <div class="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm shadow-xs ${
+        <div class="flex items-center justify-between gap-3 pb-2.5 border-b border-slate-100 flex-wrap">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm shadow-2xs ${
               isPro ? 'bg-blue-600 text-white' : 'bg-emerald-600 text-white'
             }">
-              <span class="material-symbols-outlined text-[20px]">${isPro ? 'psychology' : 'smart_toy'}</span>
+              <span class="material-symbols-outlined text-[18px]">${isPro ? 'psychology' : 'smart_toy'}</span>
             </div>
             <div>
-              <div class="flex items-center gap-2">
-                <span class="font-bold text-sm sm:text-base ${isPro ? 'text-blue-900' : 'text-emerald-900'}">${turn.speaker}</span>
-                <span class="text-[11px] font-mono px-2.5 py-0.5 rounded-full font-bold ${
-                  isPro ? 'bg-blue-100/70 text-blue-800' : 'bg-emerald-100/70 text-emerald-800'
-                }">${turn.role} Point</span>
-              </div>
-              <span class="text-xs text-slate-500 font-mono">${turn.stage}</span>
+              <span class="font-bold text-sm sm:text-base ${isPro ? 'text-blue-900' : 'text-emerald-900'} font-sans">${turn.speaker}</span>
+              <span class="text-xs text-slate-500 font-sans ml-2 font-medium">${turn.stage}</span>
             </div>
           </div>
 
-          <!-- Badges -->
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+          <!-- Badges (Clean Sans-Serif Fonts, NO Monospace Typewriter Font!) -->
+          <div class="flex items-center gap-2 flex-wrap font-sans">
+            ${turn.isAiGenerated ? `
+              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1.5 shadow-2xs">
+                <span class="w-1.5 h-1.5 rounded-full bg-indigo-600"></span>
+                <span>Gemini AI</span>
+              </span>
+            ` : `
+              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1.5 shadow-2xs" title="${turn.fallbackReason || 'Procedural engine'}">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
+                <span>Procedural Fallback</span>
+              </span>
+            `}
+            <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs">
               Round ${turn.round} of ${this.totalRounds}
             </span>
-            <span class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg ${
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${
               isPro ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-            }">
+            } shadow-2xs">
               Score: ${turn.score} / 10
             </span>
           </div>
         </div>
 
-        <!-- Clean Multi-paragraph Speech Body -->
-        <div class="pt-3.5 space-y-3.5">
+        <!-- Speech Body (Crisp ~6-7 lines total) -->
+        <div class="pt-3 space-y-2 font-sans">
           ${formattedParagraphs}
         </div>
 
-        <!-- Referenced Evidence Box (Appears only after statement) -->
+        <!-- Evidence references if any -->
         ${evidenceHtml}
 
         <!-- Card Footer -->
-        <div class="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400 font-mono">
-          <span class="flex items-center gap-1.5 text-slate-500">
+        <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400 font-sans">
+          <span class="flex items-center gap-1.5 text-slate-500 font-medium">
             <span class="material-symbols-outlined text-[15px] ${isPro ? 'text-blue-600' : 'text-emerald-600'}">insights</span>
-            <span>Assessment: ${turn.scoreNote}</span>
+            <span>${turn.scoreNote}</span>
           </span>
-          <span class="hidden sm:inline text-slate-400">Speech ${this.recordedTurns.length} of ${this.totalRounds * 2}</span>
+          <span class="hidden sm:inline text-slate-400 font-medium">Turn ${this.recordedTurns.length} of ${this.totalRounds * 2}</span>
         </div>
       </div>
     `;
@@ -909,12 +957,12 @@ class DebateCoApp {
 
     if (citations.length === 0) {
       container.innerHTML = `
-        <div class="flex flex-col items-center justify-center py-12 px-4 text-center border-2 border-dashed border-slate-200/90 rounded-2xl bg-slate-50/60 my-auto">
+        <div class="flex flex-col items-center justify-center py-12 px-4 text-center border-2 border-dashed border-slate-200/90 rounded-2xl bg-slate-50/60 my-auto font-sans">
           <div class="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-3 shadow-2xs border border-blue-100">
             <span class="material-symbols-outlined text-[24px]">fact_check</span>
           </div>
-          <h4 class="text-sm font-bold text-slate-800 mb-1">Awaiting Evidence Citations</h4>
-          <p class="text-xs text-slate-500 max-w-xs leading-relaxed">
+          <h4 class="text-sm font-bold text-slate-800 mb-1 font-sans">Awaiting Evidence Citations</h4>
+          <p class="text-xs text-slate-500 max-w-xs leading-relaxed font-sans">
             Verified academic citations will dynamically appear here once Pro or Con agents reference them in their statements.
           </p>
         </div>
@@ -926,29 +974,51 @@ class DebateCoApp {
       const isPro = c.stance === 'pro';
       const card = document.createElement('div');
       card.id = c.id;
-      card.className = 'ref-card p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition-all card-hover-lift flex flex-col gap-1.5 shadow-2xs animate-in fade-in slide-in-from-bottom-2 duration-300';
+      card.className = `ref-card p-4 rounded-xl border border-slate-200/90 bg-white hover:border-slate-300 transition-all card-hover-lift flex flex-col gap-2 shadow-2xs animate-in fade-in slide-in-from-bottom-2 duration-300 font-sans border-l-4 ${
+        isPro ? 'border-l-blue-600' : 'border-l-emerald-600'
+      }`;
+
+      const citedSpeaker = (c.firstCitedBy && c.firstCitedBy.toLowerCase().includes('con')) || c.firstCitedRole === 'Negative'
+        ? 'Agent Con'
+        : 'Agent Pro';
+
       card.innerHTML = `
-        <div class="flex items-center justify-between mb-1 gap-2 flex-wrap">
+        <div class="flex items-center justify-between gap-2 flex-wrap pb-0.5">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-xs font-bold font-mono px-2 py-0.5 rounded ${
-              isPro ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-            }">${c.tag} • ${c.author}</span>
-            ${c.firstCitedBy ? `
-              <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                c.firstCitedRole === 'Affirmative' ? 'bg-blue-100 text-blue-800' : 'bg-emerald-100 text-emerald-800'
+            <span class="text-xs font-bold font-sans px-2.5 py-0.5 rounded-md flex items-center gap-1.5 shadow-2xs ${
+              isPro ? 'bg-blue-50 text-blue-700 border border-blue-200/90' : 'bg-emerald-50 text-emerald-700 border border-emerald-200/90'
+            }">
+              <span class="w-1.5 h-1.5 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
+              <span>${c.tag} • ${c.author}</span>
+            </span>
+            ${c.firstCitedRound ? `
+              <span class="text-[11px] font-sans font-semibold px-2.5 py-0.5 rounded-full ${
+                citedSpeaker === 'Agent Pro' 
+                  ? 'bg-blue-100/70 text-blue-800 border border-blue-200' 
+                  : 'bg-emerald-100/70 text-emerald-800 border border-emerald-200'
               }">
-                Cited in Round ${c.firstCitedRound} by ${c.firstCitedBy}
+                Round ${c.firstCitedRound} • ${citedSpeaker}
               </span>
             ` : ''}
           </div>
-          <a class="text-xs font-medium text-blue-600 hover:underline flex items-center gap-1 ml-auto" href="${c.url}" target="_blank" rel="noopener noreferrer">
+          <a class="text-xs font-semibold font-sans text-blue-600 hover:text-blue-800 transition-colors flex items-center gap-1 ml-auto group" href="${c.url}" target="_blank" rel="noopener noreferrer">
             <span>View source</span>
-            <span class="material-symbols-outlined text-[13px]">open_in_new</span>
+            <span class="material-symbols-outlined text-[13px] group-hover:translate-x-0.5 transition-transform">open_in_new</span>
           </a>
         </div>
-        <h4 class="text-sm font-bold text-slate-900 leading-snug">${c.title}</h4>
-        <p class="text-xs text-slate-600 leading-relaxed italic">“${c.quote}”</p>
-        <span class="text-[11px] font-mono text-slate-400 block pt-1 border-t border-slate-100">${c.source}</span>
+        <h4 class="text-sm font-bold font-sans text-slate-900 leading-snug tracking-tight hover:text-blue-600 transition-colors cursor-pointer" onclick="window.open('${c.url}', '_blank')">${c.title}</h4>
+        <div class="text-xs text-slate-600 leading-relaxed font-sans bg-slate-50/80 border-l-2 ${isPro ? 'border-blue-400' : 'border-emerald-400'} py-2 px-3 rounded-r-lg italic">
+          “${c.quote}”
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs font-sans text-slate-500 font-medium">
+          <span class="flex items-center gap-1.5 truncate max-w-[260px]">
+            <span class="material-symbols-outlined text-[15px] text-slate-400 shrink-0">menu_book</span>
+            <span class="truncate">${c.source}</span>
+          </span>
+          <span class="text-[10.5px] font-sans font-bold text-slate-400 uppercase tracking-wider shrink-0 bg-slate-100 px-2 py-0.5 rounded">
+            Peer-Reviewed
+          </span>
+        </div>
       `;
       container.appendChild(card);
     });
@@ -995,7 +1065,7 @@ class DebateCoApp {
         <div class="flex-1 text-xs">
           <div class="flex items-center justify-between font-bold text-amber-900 mb-1">
             <span>Moderator Intervention • Point of Information</span>
-            <span class="font-mono text-[10px] text-amber-700">${this.user.name}</span>
+            <span class="font-sans font-semibold text-xs text-amber-800">${this.user.name}</span>
           </div>
           <p class="text-slate-800 leading-relaxed font-medium">“${text}”</p>
         </div>
@@ -1031,11 +1101,11 @@ class DebateCoApp {
       aiEngine.stopSpeech();
       if (icon) icon.textContent = 'play_arrow';
       if (text) text.textContent = 'Resume';
-      this.updateStatus('Session paused', 'paused');
+      this.updateStatus('Paused', 'paused');
     } else {
       if (icon) icon.textContent = 'pause';
       if (text) text.textContent = 'Pause';
-      this.updateStatus('Session in progress', 'running');
+      this.updateStatus('Streaming', 'running');
       this.scheduleNextTurn();
     }
   }
@@ -1043,7 +1113,7 @@ class DebateCoApp {
   stepNextTurn() {
     if (this.isEnded) return;
     aiEngine.stopSpeech();
-    this.nextTurn();
+    this.nextTurn(true);
   }
 
   cycleSpeed() {
@@ -1283,24 +1353,24 @@ class DebateCoApp {
       proScore,
       conScore,
       verdict: proWins ? `Resolution Affirmed (Score: ${proScore} to ${conScore})` : `Resolution Defeated (Score: ${proScore} to ${conScore})`,
-      summary: `Across ${this.recordedTurns.length} dialectic rounds on "${this.selectedTopic.resolution}", Agent Pro defended proactive statutory stabilization while Agent Con mounted a rigorous challenge on fiscal feasibility and institutional flexibility.`,
-      finalConclusion: `Verdict: ${proWins ? 'Resolution Affirmed' : 'Resolution Defeated'} (${proScore} to ${conScore}). The adjudicative panel determined that ${proWins ? 'Agent Pro secured the debate on empirical resilience and transition welfare' : 'Agent Con demonstrated unhedged sovereign liabilities and moral hazard'}.`,
+      summary: `Across ${this.recordedTurns.length} dialectic turns on "${this.selectedTopic.resolution}", Agent Pro defended affirmative warrants highlighting ethical and systemic benefits, while Agent Con mounted a rigorous challenge on trade-offs, feasibility, and unintended externalities.`,
+      finalConclusion: `Verdict: ${proWins ? 'Resolution Affirmed' : 'Resolution Defeated'} (${proScore} to ${conScore}). The adjudicative panel determined that ${proWins ? 'Agent Pro established superior systemic resilience and principled warrants' : 'Agent Con exposed critical structural gaps and unhedged downsides in the affirmative position'}.`,
       rubrics: [
-        { name: 'Logical Coherence', desc: 'Syllogistic continuity and absence of self-contradiction', pro: Number(proAvg.toFixed(1)), con: Number(conAvg.toFixed(1)) },
-        { name: 'Empirical Evidence', desc: 'Utilization of econometric peer-reviewed datasets', pro: Number((proAvg - 0.2).toFixed(1)), con: Number((conAvg - 0.4).toFixed(1)) },
-        { name: 'Rebuttal Quality', desc: 'Direct engagement with opposition warrants and clash', pro: Number((proAvg - 0.3).toFixed(1)), con: Number((conAvg + 0.1).toFixed(1)) },
-        { name: 'Fallacy Avoidance', desc: 'Rigorous epistemic hygiene without strawman pivots', pro: 9.3, con: 9.1 }
+        { name: 'Logical Coherence', desc: 'Syllogistic continuity and absence of internal contradiction', pro: Number(proAvg.toFixed(1)), con: Number(conAvg.toFixed(1)) },
+        { name: 'Empirical Evidence', desc: 'Utilization of verified evidence and reasoned causal warrants', pro: Number((proAvg - 0.2).toFixed(1)), con: Number((conAvg - 0.3).toFixed(1)) },
+        { name: 'Rebuttal Quality', desc: 'Direct engagement with opposition premises and clash', pro: Number((proAvg - 0.1).toFixed(1)), con: Number((conAvg + 0.1).toFixed(1)) },
+        { name: 'Fallacy Avoidance', desc: 'Epistemic hygiene and dialectic precision', pro: 9.2, con: 9.0 }
       ],
       sentiment: {
         proPercentage: 78,
-        proLabel: 'Empirically Confident & Urgency-focused',
+        proLabel: 'Empirically Confident & Constructive',
         conPercentage: 74,
-        conLabel: 'High Critical Scrutiny & Skeptical'
+        conLabel: 'High Critical Scrutiny & Analytical'
       },
       keyPoints: [
-        { title: 'Primary Clash', color: 'pro', text: 'Structural displacement vs. adaptive market reabsorption.' },
-        { title: 'Fiscal Architecture', color: 'con', text: 'Sovereign balance-sheet constraints and inflationary friction.' },
-        { title: 'Adjudication Threshold', color: 'neutral', text: 'Precautionary stabilization prevailed over non-intervention.' }
+        { title: 'Core Motion Clash', color: 'pro', text: `Ethical, systemic, and practical merits of affirming "${this.selectedTopic.resolution}".` },
+        { title: 'Contested Bounds', color: 'con', text: 'Operational trade-offs, unintended feedback loops, and feasibility constraints.' },
+        { title: 'Deciding Vector', color: 'neutral', text: `${proWins ? 'Affirmative' : 'Negative'} established stronger causal continuity and strategic impact weighing across rounds.` }
       ]
     };
   }

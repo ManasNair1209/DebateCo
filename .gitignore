@@ -95,3 +95,5 @@ ui-debug.log*
 *service-account*.json
 credentials.json
 
+#Others
+notes.txt

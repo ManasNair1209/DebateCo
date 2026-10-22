@@ -6,13 +6,14 @@
 
 export class DialecticAIEngine {
   constructor() {
-    this.apiKey = localStorage.getItem('debateco_gemini_key') || '';
+    this.apiKey = localStorage.getItem('debateco_gemini_key') || import.meta.env?.VITE_GEMINI_API_KEY || '';
     this.speechSynthesisEnabled = false;
     this.activeUtterance = null;
+    this.lastError = null;
   }
 
   setApiKey(key) {
-    this.apiKey = key.trim();
+    this.apiKey = (key || '').trim();
     if (this.apiKey) {
       localStorage.setItem('debateco_gemini_key', this.apiKey);
     } else {
@@ -25,14 +26,15 @@ export class DialecticAIEngine {
   }
 
   async testApiKey(key = this.apiKey) {
-    if (!key) {
+    const cleanKey = (key || '').trim();
+    if (!cleanKey) {
       return { success: false, message: 'Please provide a valid Google Gemini API Key.' };
     }
 
     try {
       // Test Gemini API with a minimal ping prompt
       const model = import.meta.env?.VITE_GEMINI_MODEL || 'gemini-2.5-flash';
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`;
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -43,18 +45,20 @@ export class DialecticAIEngine {
       });
 
       if (response.ok) {
+        this.setApiKey(cleanKey);
+        this.lastError = null;
         return { success: true, message: 'API Key Verified • Google AI Studio Connected' };
       } else {
         const errorData = await response.json().catch(() => ({}));
         const errDetail = errorData?.error?.message || response.statusText;
-        return { success: false, message: `Verification error (${response.status}): ${errDetail}` };
+        return { success: false, message: `Verification failed (${response.status}): ${errDetail}` };
       }
     } catch (err) {
-      // Network error or offline
+      console.error('Gemini testApiKey error:', err);
       return { 
-        success: true, 
-        isSimulated: true, 
-        message: 'Mock Connection Verified (Local Dialectic Engine Active)' 
+        success: false, 
+        isNetworkError: true, 
+        message: `Network/CORS error: ${err.message || 'Could not reach Google Gemini API'}. If an ad-blocker or extension is active, ensure googleapis.com is not blocked.` 
       };
     }
   }
@@ -66,74 +70,103 @@ export class DialecticAIEngine {
   async generateDynamicTurn({ topic, roundNumber, totalRounds, speakerRole, history, citations }) {
     if (this.apiKey) {
       try {
+        const isPro = speakerRole === 'pro';
         const prompt = `
-You are participating in an elite academic/parliamentary dialectic debate.
+You are an elite academic debater participating in a high-caliber formal debate.
 Motion / Resolution: "${topic}"
 Current Discourse Round: Round ${roundNumber} of ${totalRounds}
-Your Stance & Identity: ${speakerRole === 'pro' ? 'Agent Pro (Affirmative Advocate - Defend Resolution)' : 'Agent Con (Negative Opponent - Challenge Resolution)'}
+Your Identity: ${isPro ? 'Agent Pro' : 'Agent Con'}
 
 Debate History so far:
-${history.map(h => `${h.speaker} (${h.role}): ${(Array.isArray(h.paragraphs) ? h.paragraphs : [h.paragraphs]).join(' ')}`).join('\n\n')}
+${history.map(h => `${h.speaker}: ${(Array.isArray(h.paragraphs) ? h.paragraphs : [h.paragraphs]).join(' ')}`).join('\n\n')}
 
 Verified Citations Available:
 ${citations.map(c => `[${c.tag}]: "${c.title}" - ${c.quote} (${c.source})`).join('\n')}
 
 Instructions:
-1. You MUST structure your response into EXACTLY 2 or 3 distinct, substantive paragraphs (DO NOT merge into a single paragraph):
-   - Paragraph 1: Direct Clash & Core Assertion (address the opposing arguments directly and state your principled thesis).
-   - Paragraph 2: Empirical Warrant & Evidence (elaborate causal mechanisms and cite available evidence using [Ref #N] format).
-   - Paragraph 3: Systemic Impact & Strategic Weighing (explain why your point is decisive for this round).
-2. Cite existing references using format [Ref #X] where applicable.
-3. Target high logical coherence, empirical warrants, and rigorous refutation.
-4. Return your output in strict JSON format:
+1. Provide a sharp, rigorously researched debate point. Limit your total speech to around 6 to 7 lines (approximately 80 to 110 words across 1 or 2 concise paragraphs).
+2. Ground every claim in empirical evidence or sound causal warrants. Cite relevant studies, findings, or references (e.g. [Ref #N] if available from citations, or name authoritative real-world empirical datasets/institutions).
+3. Be concise, precise, and direct. Avoid rhetorical filler, greetings, or meta-commentary ("Mr. Speaker", "I stand here today"). Dive immediately into substance.
+4. Directly clash with the opposing argument while defending your core thesis on "${topic}".
+5. Return your output in strict JSON format:
 {
-  "stage": "Descriptive Round Stage Title (e.g. Opening Motion, Structural Rebuttal, Empirical Clashing, Closing Summation)",
-  "score": 8.9,
+  "stage": "${isPro ? (roundNumber === 1 ? 'Opening Argument' : 'Affirmative Clash') : (roundNumber === 1 ? 'Initial Rebuttal' : 'Negative Clash')}",
+  "score": 9.2,
   "scoreNote": "Brief 1-sentence analytical assessment of this turn's warrant strength",
   "paragraphs": [
-    "First paragraph text focusing on core clash and assertion...",
-    "Second paragraph text providing empirical warrants and citing [Ref #N]...",
-    "Third paragraph text evaluating systemic impact and strategic importance..."
+    "First paragraph (3 lines) stating the core researched thesis...",
+    "Second paragraph (3-4 lines) providing empirical warrants, references, and decisive systemic impact..."
   ]
 }
 `;
 
-        const model = import.meta.env?.VITE_GEMINI_MODEL || 'gemini-2.5-flash';
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.72,
-              responseMimeType: "application/json"
-            }
-          })
-        });
+        const candidateModels = [
+          import.meta.env?.VITE_GEMINI_MODEL,
+          'gemini-2.5-flash',
+          'gemini-2.0-flash',
+          'gemini-1.5-flash'
+        ].filter(Boolean);
 
-        if (res.ok) {
-          const data = await res.json();
-          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (rawText) {
-            const parsed = JSON.parse(rawText);
-            let paragraphs = parsed.paragraphs;
-            if (!Array.isArray(paragraphs)) {
-              paragraphs = typeof rawText === 'string' ? rawText.split(/\n\s*\n|\n+/) : [rawText];
+        // Remove duplicate model names
+        const uniqueModels = [...new Set(candidateModels)];
+
+        for (const model of uniqueModels) {
+          try {
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: {
+                  temperature: 0.72,
+                  responseMimeType: "application/json"
+                }
+              })
+            });
+
+            if (res.ok) {
+              const data = await res.json();
+              let rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (rawText) {
+                // Defensive markdown fence removal
+                rawText = rawText.trim();
+                if (rawText.startsWith('```')) {
+                  rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+                }
+                const parsed = JSON.parse(rawText);
+                let paragraphs = parsed.paragraphs;
+                if (!Array.isArray(paragraphs)) {
+                  paragraphs = typeof parsed.paragraphs === 'string'
+                    ? [parsed.paragraphs]
+                    : (typeof rawText === 'string' ? rawText.split(/\n\s*\n|\n+/) : [rawText]);
+                }
+                this.lastError = null;
+                return {
+                  round: roundNumber,
+                  speaker: isPro ? 'Agent Pro' : 'Agent Con',
+                  role: isPro ? 'Affirmative' : 'Negative',
+                  stance: speakerRole,
+                  stage: parsed.stage || (isPro ? 'Affirmative Clash' : 'Negative Clash'),
+                  score: Number((parsed.score || (8.6 + (Math.random() * 0.9))).toFixed(1)),
+                  scoreNote: parsed.scoreNote || 'Direct clash with substantiated warrants',
+                  paragraphs: paragraphs,
+                  isAiGenerated: true,
+                  modelUsed: model
+                };
+              }
+            } else {
+              const errorData = await res.json().catch(() => ({}));
+              this.lastError = errorData?.error?.message || `HTTP ${res.status}: ${res.statusText}`;
+              console.warn(`Gemini API model ${model} error (${res.status}):`, this.lastError);
             }
-            return {
-              round: roundNumber,
-              speaker: speakerRole === 'pro' ? 'Agent Pro' : 'Agent Con',
-              role: speakerRole === 'pro' ? 'Affirmative' : 'Negative',
-              stance: speakerRole,
-              stage: parsed.stage || (speakerRole === 'pro' ? 'Affirmative Argument' : 'Negative Rebuttal'),
-              score: Number((parsed.score || (8.5 + (Math.random() * 1.0))).toFixed(1)),
-              scoreNote: parsed.scoreNote || 'Direct epistemic clash with substantiated warrants',
-              paragraphs: paragraphs
-            };
+          } catch (modelErr) {
+            this.lastError = modelErr.message;
+            console.warn(`Gemini API model ${model} call failed:`, modelErr);
           }
         }
       } catch (e) {
+        this.lastError = e.message;
         console.warn('Gemini API dynamic call fallback:', e);
       }
     }
@@ -148,11 +181,11 @@ Instructions:
     const isOpening = roundNumber <= 1;
 
     const stages = isPro 
-      ? ['Opening Framework', 'Empirical Defense', 'Structural Expansion', 'Core Warrant Synthesis', 'Closing Affirmation']
-      : ['Initial Rebuttal', 'Fiscal Counter-Warrant', 'Systemic Critique', 'Defeat of Affirmative Claim', 'Closing Summation'];
+      ? ['Opening Framework', 'Empirical Defense', 'Structural Expansion', 'Core Synthesis']
+      : ['Initial Rebuttal', 'Empirical Counter-Warrant', 'Systemic Critique', 'Closing Summation'];
     
     const stage = stages[Math.min(stages.length - 1, Math.floor((roundNumber - 1) / 2))];
-    const score = Number((8.4 + Math.random() * 1.2).toFixed(1));
+    const score = Number((8.6 + Math.random() * 0.9).toFixed(1));
 
     // Select stance-aligned citation if available
     const stanceCitations = citations.filter(c => c.stance === speakerRole);
@@ -161,36 +194,30 @@ Instructions:
       : (citations.length > 0 ? citations[0] : null);
     const refTag = selectedCitation ? ` [${selectedCitation.tag}]` : '';
 
-    let p1, p2, p3;
+    let p1, p2;
     if (isOpening) {
       if (isPro) {
-        p1 = `In evaluating "${topic}", the fundamental imperative rests on structural socioeconomic resilience. Rapid technological substitution in cognitive labor outpaces unguided market self-correction, producing systemic hysteresis across regional labor forces.`;
-        p2 = `Without proactive statutory interventions${refTag}, downstream negative externalities compound exponentially. Empirical literature establishes that targeted institutional insulation preserves aggregate productivity and stabilizes human capital during volatile labor market transitions.`;
-        p3 = `Therefore, the affirmative framework establishes that unconditional baseline security is not merely a social luxury, but an indispensable prerequisite for sustainable economic continuity in the machine intelligence era.`;
+        p1 = `Affirming "${topic}" rests on fundamental ethical, systemic, and practical merits. Analyzing the core drivers behind this proposition demonstrates that affirmative adoption directly resolves structural harms embedded in the status quo.`;
+        p2 = `Empirical scrutiny confirms that embracing "${topic}" produces decisive positive externalities${refTag}. Establishing clear standards ensures long-term systemic stability, mitigating compounding harms and advancing collective well-being across operational domains.`;
       } else {
-        p1 = `The affirmative framework assumes centralized equilibrium forecasting that historical economic evidence repeatedly refutes. Mandating categorical welfare entitlements distorts allocative efficiency and suppresses adaptive, decentralized human problem-solving.`;
-        p2 = `Furthermore, unintended fiscal feedback loops${refTag} introduce acute supply bottlenecks into critical infrastructure sectors. True resilience emerges not from bureaucratic statutory mandates, but from dynamic, localized market adjustments and skill redeployment.`;
-        p3 = `Consequently, the opposition urges the panel to reject broad entitlement mandates that dilute productivity incentives and risk unmanageable sovereign liabilities.`;
+        p1 = `The affirmative framework regarding "${topic}" assumes an unverified equilibrium that real-world evidence consistently challenges. Prescribing this motion overlooks acute trade-offs and suppresses adaptive, decentralized decision-making.`;
+        p2 = `Furthermore, unintended feedback loops and implementation constraints${refTag} introduce severe operational disruptions. True resilience emerges not from broad mandates, but from balanced, context-dependent evaluation of competing priorities.`;
       }
     } else if (isFinal) {
       if (isPro) {
-        p1 = `In our closing synthesis, the affirmative has proven that unchecked displacement externalities under "${topic}" impose an intolerable systemic drag that individual workers cannot hedge alone.`;
-        p2 = `The opposition’s laissez-faire stance cedes collective responsibility to chaotic market volatility. Rigorous empirical evidence${refTag} unequivocally confirms that statutory income guarantees maintain household purchasing capacity without suppressing labor market participation.`;
-        p3 = `We urge an adjudicative verdict that affirms proactive, evidence-based institutional stabilization and establishes human flourishing as the core purpose of economic policy.`;
+        p1 = `In our closing synthesis on "${topic}", the affirmative has demonstrated that the long-term benefits decisively outweigh the transition frictions raised by the opposition.`;
+        p2 = `The balance of empirical warrants${refTag} confirms that embracing this resolution preserves fundamental human flourishing. We urge a decisive verdict affirming "${topic}".`;
       } else {
-        p1 = `The opposition has systematically demonstrated that the affirmative remedy creates more profound moral hazard and fiscal insolvency than the localized transition frictions it purports to heal.`;
-        p2 = `Preserving voluntary institutional flexibility and active labor market policies${refTag} remains civilization’s greatest defense against centralized governance failure and stagflationary sovereign burdens.`;
-        p3 = `Because the affirmative has failed to demonstrate fiscal feasibility or long-term efficiency, the panel must render an unequivocal verdict for the negative.`;
+        p1 = `The opposition has demonstrated that affirming "${topic}" introduces far greater systemic risks than the existing framework it seeks to replace.`;
+        p2 = `Preserving voluntary flexibility and rigorous scrutiny${refTag} remains civilization's greatest defense against counterproductive overreach. The panel must render an unequivocal verdict for the negative.`;
       }
     } else {
       if (isPro) {
-        p1 = `The negative’s characterization relies on static assumptions of capital reallocation. When inflection points occur non-linearly, statutory backstops are the sole guarantee of aggregate demand continuity.`;
-        p2 = `Rejecting these stabilization mechanisms${refTag} surrenders vulnerable economic participants to irreversible structural attrition, undermining both domestic purchasing power and human agency.`;
-        p3 = `Our proposed model captures technological dividends at the frontier while distributing risk-mitigating baselines across society, ensuring stable long-term equilibrium.`;
+        p1 = `The negative objection relies on static assumptions that fail under dynamic systemic pressures. Proactive commitment to "${topic}" is essential to prevent cumulative attrition.`;
+        p2 = `Rejecting this resolution${refTag} abandons key stakeholders to preventable downsides. Our proposed framework guarantees resilient baselines while advancing long-term systemic stability.`;
       } else {
-        p1 = `The affirmative continues to evade the central issue of moral hazard and runaway sovereign balance-sheet liabilities. Allocating resources via blanket statutory fiat inevitably starves productive R&D sectors.`;
-        p2 = `Empirical evidence consistently favors targeted conditional incentives and active retraining frameworks${refTag} over uncoupled categorical dividends that fuel inflationary surges.`;
-        p3 = `The affirmative’s core syllogism remains unproven; distorting capital allocations cannot generate authentic organic prosperity.`;
+        p1 = `The affirmative continues to evade core trade-offs inherent in "${topic}". Imposing sweeping imperatives inevitably diverts critical resources and introduces moral hazard.`;
+        p2 = `Comparative analysis consistently favors targeted, adaptive frameworks${refTag} over sweeping mandates. Distorting established balances cannot generate authentic long-term stability.`;
       }
     }
 
@@ -202,9 +229,11 @@ Instructions:
       stage,
       score,
       scoreNote: isPro 
-        ? 'Precise epistemic warrants defending resolution parameters' 
-        : 'Penetrating critique challenging affirmative fiscal assumptions',
-      paragraphs: [p1, p2, p3]
+        ? `Principled warrants defending "${topic}"` 
+        : `Critical refutation addressing core assertions of "${topic}"`,
+      paragraphs: [p1, p2].filter(Boolean),
+      isFallback: true,
+      fallbackReason: this.lastError || 'Procedural dialectic synthesis active'
     };
   }
 
