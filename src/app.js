@@ -732,10 +732,9 @@ class DebateCoApp {
     this.recordedTurns.push(turnData);
     this.appendTurnCard(turnData, turnCitations);
 
-    // Audio TTS Speech if enabled
+    // Audio TTS Speech if enabled (Dual-Voice for Agent Pro vs Agent Con)
     if (this.ttsEnabled) {
-      const speechSnippet = turnData.paragraphs.join(' ').replace(/\[Ref #\d+\]/g, '');
-      aiEngine.speakText(speechSnippet, turnData.speaker);
+      aiEngine.speakText(turnData.paragraphs.join(' '), turnData.speaker);
     }
 
     // Telemetry updates
@@ -1132,14 +1131,29 @@ class DebateCoApp {
   toggleTTS() {
     const btn = document.getElementById('btn-tts-toggle');
     const icon = document.getElementById('icon-tts');
+    const label = document.getElementById('text-tts');
     this.ttsEnabled = aiEngine.toggleSpeech();
 
     if (this.ttsEnabled) {
       if (btn) btn.classList.add('bg-blue-50', 'text-blue-700', 'border-blue-300');
-      if (icon) icon.textContent = 'volume_up';
+      if (icon) {
+        icon.textContent = 'volume_up';
+        icon.classList.add('text-blue-600');
+      }
+      if (label) label.textContent = 'Voice: On';
+
+      // If turning voice on during a debate, immediately narrate the latest turn
+      if (this.recordedTurns && this.recordedTurns.length > 0) {
+        const latestTurn = this.recordedTurns[this.recordedTurns.length - 1];
+        aiEngine.speakText(latestTurn.paragraphs.join(' '), latestTurn.speaker);
+      }
     } else {
       if (btn) btn.classList.remove('bg-blue-50', 'text-blue-700', 'border-blue-300');
-      if (icon) icon.textContent = 'volume_off';
+      if (icon) {
+        icon.textContent = 'volume_off';
+        icon.classList.remove('text-blue-600');
+      }
+      if (label) label.textContent = 'Voice: Off';
     }
   }
 

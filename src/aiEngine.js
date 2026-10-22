@@ -10,6 +10,71 @@ export class DialecticAIEngine {
     this.speechSynthesisEnabled = false;
     this.activeUtterance = null;
     this.lastError = null;
+    this.proVoice = null;
+    this.conVoice = null;
+
+    // Preload & assign two distinct voices
+    this.initVoices();
+  }
+
+  initVoices() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    
+    const loadAndAssign = () => {
+      this.resolveDistinctVoices();
+    };
+
+    // Load initial list if available
+    loadAndAssign();
+
+    // Chrome, Edge, and Safari populate voices asynchronously
+    if (window.speechSynthesis.onvoiceschanged !== undefined) {
+      window.speechSynthesis.onvoiceschanged = loadAndAssign;
+    }
+  }
+
+  resolveDistinctVoices() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices || voices.length === 0) return;
+
+    // Filter English voices first, fallback to all available
+    const enVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+    const pool = enVoices.length > 0 ? enVoices : voices;
+
+    // Keyword matchers for Agent Pro (Authoritative, measured, masculine / primary timbre)
+    const proKeywords = [
+      'guy online', 'christopher online', 'eric online', 'david', 'mark', 
+      'george', 'daniel', 'alex', 'oliver', 'google us english', 'male'
+    ];
+
+    // Keyword matchers for Agent Con (Analytical, counter-argumentative, distinct feminine / sharp timbre)
+    const conKeywords = [
+      'jenny online', 'aria online', 'michelle online', 'zira', 'samantha', 
+      'victoria', 'karen', 'moira', 'tessa', 'fiona', 'female', 'natural'
+    ];
+
+    let pro = pool.find(v => proKeywords.some(k => v.name.toLowerCase().includes(k)));
+    let con = pool.find(v => v !== pro && conKeywords.some(k => v.name.toLowerCase().includes(k)));
+
+    // Fallback: If no match by name keyword, pick 2 different voices from the available pool
+    if (!pro) pro = pool[0];
+    if (!con) {
+      con = pool.find(v => v !== pro) || pool[1] || pool[0];
+    }
+
+    this.proVoice = pro;
+    this.conVoice = con;
+  }
+
+  getVoiceInfo() {
+    if (!this.proVoice || !this.conVoice) {
+      this.resolveDistinctVoices();
+    }
+    return {
+      pro: this.proVoice ? this.proVoice.name : 'System Default (Pro)',
+      con: this.conVoice ? this.conVoice.name : 'System Default (Con)'
+    };
   }
 
   setApiKey(key) {
@@ -239,34 +304,60 @@ Instructions:
 
   /**
    * Web Speech API Integration for natural audio narration of debate
+   * Uses 2 distinctly selected voices with custom pitch and rate calibration.
    */
-  speakText(text, speaker = 'Agent Pro') {
-    if (!this.speechSynthesisEnabled || !('speechSynthesis' in window)) return;
+  speakText(text, speaker = 'Agent Pro', onStart, onEnd) {
+    if (!this.speechSynthesisEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
 
-    window.speechSynthesis.cancel(); // cancel previous
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voices = window.speechSynthesis.getVoices();
+    window.speechSynthesis.cancel(); // Stop any pending speech
 
-    // Select distinct voices for Pro vs Con
-    if (speaker.includes('Pro')) {
-      utterance.pitch = 1.05;
-      utterance.rate = 1.02;
-      const proVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Guy') || v.name.includes('Male')));
-      if (proVoice) utterance.voice = proVoice;
-    } else {
-      utterance.pitch = 0.92;
-      utterance.rate = 0.98;
-      const conVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('David') || v.name.includes('George') || v.name.includes('Female') || v.name.includes('Zira')));
-      if (conVoice) utterance.voice = conVoice;
+    if (!this.proVoice || !this.conVoice) {
+      this.resolveDistinctVoices();
     }
+
+    const isPro = (speaker || '').toLowerCase().includes('pro');
+    const selectedVoice = isPro ? this.proVoice : this.conVoice;
+
+    // Clean text: strip bracketed citations like [Ref #1] or [FAO, 2021], markdown syntax, URLs
+    const cleanSpeech = (text || '')
+      .replace(/\[(Ref\s*#?\s*\d+|[^\]]+)\]/gi, '')
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/[*_#`~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleanSpeech) return;
+
+    const utterance = new SpeechSynthesisUtterance(cleanSpeech);
+
+    if (selectedVoice) {
+      utterance.voice = selectedVoice;
+    }
+
+    // Apply distinct acoustic profiles for Agent Pro vs Agent Con
+    if (isPro) {
+      // Agent Pro: Grounded, steady, authoritative debate pacing
+      utterance.pitch = 1.0;
+      utterance.rate = 1.0;
+    } else {
+      // Agent Con: Sharper, deliberate counter-argument timbre
+      // If system only has 1 voice total, create acoustic differentiation via pitch modulation
+      const isIdenticalVoice = selectedVoice && this.proVoice && selectedVoice === this.proVoice;
+      utterance.pitch = isIdenticalVoice ? 1.25 : 1.08;
+      utterance.rate = 1.02;
+    }
+
+    if (onStart) utterance.onstart = onStart;
+    if (onEnd) utterance.onend = onEnd;
 
     this.activeUtterance = utterance;
     window.speechSynthesis.speak(utterance);
   }
 
   stopSpeech() {
-    if ('speechSynthesis' in window) {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
+      this.activeUtterance = null;
     }
   }
 
