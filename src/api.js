@@ -70,10 +70,17 @@ export const debateApi = {
   }),
 
   /** Create a new debate session. Returns { sessionId, session }. */
-  create: ({ resolution, totalRounds, citations, presetTopicId }) =>
+  create: ({ resolution, totalRounds, citations, presetTopicId, apiKey }) =>
     apiFetch('/api/debate/create', {
       method: 'POST',
-      body: JSON.stringify({ resolution, totalRounds, citations, presetTopicId }),
+      body: JSON.stringify({ resolution, totalRounds, citations, presetTopicId, apiKey }),
+    }),
+
+  /** Research live verified evidence from the web for a resolution. */
+  research: ({ resolution, apiKey }) =>
+    apiFetch('/api/debate/research', {
+      method: 'POST',
+      body: JSON.stringify({ resolution, apiKey }),
     }),
 
   /** Get session details + turns (one-time fetch). */

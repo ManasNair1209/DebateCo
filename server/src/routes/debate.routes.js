@@ -16,7 +16,7 @@ const express = require('express');
 const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
 const { getDb } = require('../config/firebase');
-const { validateApiKey } = require('../services/geminiService');
+const { validateApiKey, researchDebateEvidence } = require('../services/geminiService');
 const {
   startDebateEngine,
   pauseEngine,
@@ -35,6 +35,26 @@ router.post('/validate-key', requireAuth, async (req, res, next) => {
     if (!apiKey) return res.status(400).json({ error: 'API key required.' });
     const result = await validateApiKey(apiKey);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────────
+// POST /api/debate/research
+// Live Internet Evidence Search for a debate motion
+// ──────────────────────────────────────────────────────────────────────────────
+router.post('/research', requireAuth, async (req, res, next) => {
+  try {
+    const { resolution, apiKey } = req.body;
+    if (!resolution || typeof resolution !== 'string') {
+      return res.status(400).json({ error: 'Resolution required.' });
+    }
+    const citations = await researchDebateEvidence({
+      apiKey: apiKey || process.env.GEMINI_API_KEY,
+      resolution,
+    });
+    res.json({ citations });
   } catch (err) {
     next(err);
   }
@@ -77,6 +97,7 @@ router.post('/create', requireAuth, async (req, res, next) => {
       totalRounds = 6,
       citations = [],
       presetTopicId = null,
+      apiKey = null,
     } = req.body;
 
     if (!resolution || typeof resolution !== 'string' || resolution.trim().length < 20) {
@@ -84,6 +105,18 @@ router.post('/create', requireAuth, async (req, res, next) => {
         error: 'INVALID_RESOLUTION',
         message: 'Resolution must be at least 20 characters.',
       });
+    }
+
+    let finalCitations = Array.isArray(citations) ? citations : [];
+    if (finalCitations.length === 0) {
+      try {
+        finalCitations = await researchDebateEvidence({
+          apiKey: apiKey || process.env.GEMINI_API_KEY,
+          resolution,
+        });
+      } catch (rErr) {
+        console.warn('Auto-researching citations on create failed:', rErr.message);
+      }
     }
 
     const db = getDb();
@@ -96,7 +129,7 @@ router.post('/create', requireAuth, async (req, res, next) => {
       userName: req.user.name,
       resolution: resolution.trim(),
       totalRounds: Math.min(20, Math.max(2, Number(totalRounds))),
-      citations,
+      citations: finalCitations,
       presetTopicId,
       status: 'CONFIGURING',
       currentRound: 0,
@@ -109,9 +142,9 @@ router.post('/create', requireAuth, async (req, res, next) => {
     await db.collection('sessions').doc(sessionId).set(session);
 
     // Seed citations as subcollection for easy access
-    if (citations.length > 0) {
+    if (finalCitations.length > 0) {
       const batch = db.batch();
-      citations.forEach(c => {
+      finalCitations.forEach(c => {
         const citRef = db.collection('sessions').doc(sessionId).collection('citations').doc(c.id || uuidv4());
         batch.set(citRef, c);
       });

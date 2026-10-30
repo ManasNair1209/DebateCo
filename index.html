@@ -367,6 +367,7 @@
           <textarea id="debate-topic" rows="3" class="w-full p-3 bg-white text-slate-900 text-sm font-medium rounded-lg border border-slate-200 shadow-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all resize-none leading-relaxed" placeholder="Enter debate topic..."></textarea>
         </div>
 
+
         <!-- 3. Discourse Length & Rounds -->
         <div class="bg-slate-50 border border-slate-200/80 p-4 rounded-xl flex items-center justify-between flex-wrap gap-4">
           <div>
@@ -696,6 +697,27 @@
             <ul id="report-clashes-list" class="text-xs sm:text-sm text-slate-700 space-y-2 leading-relaxed">
               <!-- Rendered via app.js -->
             </ul>
+          </div>
+        </section>
+
+        <!-- Verified References & Empirical Evidence Docket -->
+        <section class="flex flex-col gap-4 font-sans">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shadow-2xs">
+                <span class="material-symbols-outlined text-[18px]">fact_check</span>
+              </span>
+              <div>
+                <h3 class="text-lg font-bold text-slate-900">Verified Evidence &amp; References Docket</h3>
+                <p class="text-xs text-slate-500">Authoritative academic papers, think-tank findings, and empirical studies cited by agents</p>
+              </div>
+            </div>
+            <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shadow-2xs">
+              Live Web Grounded
+            </span>
+          </div>
+          <div id="report-references-container" class="flex flex-col gap-3">
+            <!-- Rendered via app.js -->
           </div>
         </section>
 
