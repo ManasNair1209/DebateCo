@@ -25,8 +25,8 @@ router.get('/me', requireAuth, async (req, res, next) => {
       // First login — create user document
       const newUser = {
         uid,
-        email,
-        name: name || email.split('@')[0],
+        email: email || null,
+        name: name || email?.split('@')[0] || 'User',
         avatarUrl: picture || null,
         role: 'MODERATOR',
         createdAt: FieldValue.serverTimestamp(),

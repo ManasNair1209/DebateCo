@@ -36,19 +36,22 @@ router.get('/stats', requireAuth, async (req, res, next) => {
       .where('status', '==', 'ENDED')
       .get();
 
-    let proWins = 0, conWins = 0, totalRoundsDebated = 0;
+    let proWins = 0, conWins = 0, draws = 0, totalRoundsDebated = 0;
     sessionsSnap.docs.forEach(d => {
       const data = d.data();
+      if (data.deleted || !Number.isFinite(data.finalProScore) || !Number.isFinite(data.finalConScore)) return;
       if (data.finalProScore > data.finalConScore) proWins++;
-      else conWins++;
+      else if (data.finalProScore < data.finalConScore) conWins++;
+      else draws++;
       totalRoundsDebated += (data.currentRound || 0);
     });
 
     res.json({
       stats: {
-        totalDebates: sessionsSnap.size,
+        totalDebates: proWins + conWins + draws,
         proWins,
         conWins,
+        draws,
         totalRoundsDebated,
       }
     });

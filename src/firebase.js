@@ -107,6 +107,9 @@ function onAuthChange(callback) {
           callback(null);
         }
       });
+    } else if (!firebaseConfig.apiKey && import.meta.env.DEV) {
+      // Zero-config local development: matches the server's in-memory mock user.
+      callback({ uid: 'user_moderator_alex', displayName: 'Alex Morgan (Demo)', email: 'alex.morgan@debateco.ai', photoURL: null });
     } else {
       callback(null);
     }

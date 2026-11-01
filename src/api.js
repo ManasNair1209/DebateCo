@@ -73,14 +73,14 @@ export const debateApi = {
   create: ({ resolution, totalRounds, citations, presetTopicId, apiKey }) =>
     apiFetch('/api/debate/create', {
       method: 'POST',
-      body: JSON.stringify({ resolution, totalRounds, citations, presetTopicId, apiKey }),
+      body: JSON.stringify({ resolution, totalRounds, citations, presetTopicId, apiKey: apiKey || undefined }),
     }),
 
   /** Research live verified evidence from the web for a resolution. */
   research: ({ resolution, apiKey }) =>
     apiFetch('/api/debate/research', {
       method: 'POST',
-      body: JSON.stringify({ resolution, apiKey }),
+      body: JSON.stringify({ resolution, apiKey: apiKey || undefined }),
     }),
 
   /** Get session details + turns (one-time fetch). */
@@ -94,6 +94,53 @@ export const debateApi = {
     method: 'POST',
     body: JSON.stringify({ apiKey }),
   }),
+
+  /** Generate + persist the next speech (server consumes any queued POI). Returns { turn, done, turnIndex, totalTurns }. */
+  turn: (sessionId, apiKey) => apiFetch(`/api/debate/${sessionId}/turn`, {
+    method: 'POST',
+    body: JSON.stringify({ apiKey: apiKey || undefined }),
+  }),
+
+  /**
+   * Same as turn(), but streams the speech while it is written. `onDraft(paragraphs)` fires as
+   * text arrives; the promise resolves with the final { turn, citations, done, ... } payload.
+   * Throws an Error with .code/.status exactly like turn() so callers can share handling.
+   */
+  turnStream: async (sessionId, apiKey, onDraft) => {
+    const headers = await authHeaders();
+    const res = await fetch(`${API_URL}/api/debate/${sessionId}/turn/stream`, {
+      method: 'POST',
+      headers: { ...headers, Accept: 'text/event-stream' },
+      body: JSON.stringify({ apiKey: apiKey || undefined }),
+    });
+    if (!res.ok || !res.body) {
+      const data = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(data.message || `API error ${res.status}`), { status: res.status, code: data.error });
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let final = null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop();
+      for (const block of blocks) {
+        const event = /^event: (.+)$/m.exec(block)?.[1];
+        const raw = /^data: (.+)$/m.exec(block)?.[1];
+        if (!event || !raw) continue;
+        const data = JSON.parse(raw);
+        if (event === 'draft') onDraft?.(data.paragraphs);
+        else if (event === 'turn') final = data;
+        else if (event === 'error') throw Object.assign(new Error(data.message), { status: data.status, code: data.code });
+      }
+    }
+    if (!final) throw Object.assign(new Error('The stream ended before the speech was complete.'), { code: 'STREAM_INTERRUPTED' });
+    return final;
+  },
 
   /** Pause the running debate engine. */
   pause: (sessionId) => apiFetch(`/api/debate/${sessionId}/pause`, { method: 'PATCH' }),
@@ -125,11 +172,17 @@ export const reportApi = {
   /** Generate AI adjudication report for a session. */
   generate: (sessionId, apiKey) => apiFetch(`/api/report/${sessionId}/generate`, {
     method: 'POST',
-    body: JSON.stringify({ apiKey }),
+    body: JSON.stringify({ apiKey: apiKey || undefined }),
   }),
 
   /** Fetch stored adjudication report. */
   get: (sessionId) => apiFetch(`/api/report/${sessionId}`),
+
+  /** Create (or re-enable) a public read-only replay link. Returns { shareToken, path }. */
+  share: (sessionId) => apiFetch(`/api/report/${sessionId}/share`, { method: 'POST' }),
+
+  /** Revoke the public link. */
+  unshare: (sessionId) => apiFetch(`/api/report/${sessionId}/share`, { method: 'DELETE' }),
 
   /** Trigger Markdown download (streams file). */
   downloadMarkdown: async (sessionId) => {
@@ -156,4 +209,18 @@ export const userApi = {
   profile: () => apiFetch('/api/user/profile'),
   stats: () => apiFetch('/api/user/stats'),
   deleteAccount: () => apiFetch('/api/user/account', { method: 'DELETE' }),
+};
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Public API (no authentication)
+// ──────────────────────────────────────────────────────────────────────────────
+
+export const publicApi = {
+  /** Read-only replay of a shared debate. */
+  get: async (token) => {
+    const res = await fetch(`${API_URL}/api/public/${encodeURIComponent(token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.message || 'Shared debate not found.'), { status: res.status });
+    return data;
+  },
 };

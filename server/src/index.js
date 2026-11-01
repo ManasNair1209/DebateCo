@@ -23,12 +23,17 @@ const authRoutes = require('./routes/auth.routes');
 const debateRoutes = require('./routes/debate.routes');
 const reportRoutes = require('./routes/report.routes');
 const userRoutes = require('./routes/user.routes');
+const publicRoutes = require('./routes/public.routes');
 
 // Error handlers
 const { errorHandler, notFound } = require('./middleware/errorHandler');
+const { stopAllEngines } = require('./services/debateEngine');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
+
+// Cloud Run terminates TLS at one proxy hop; needed for correct client IPs in rate limiting.
+app.set('trust proxy', 1);
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Security & Compression Middleware
@@ -39,43 +44,32 @@ app.use(helmet({
 
 app.use(compression());
 
+// Exact-match allow-list: configured client URL(s), this project's Firebase Hosting
+// domains, and local dev origins. Never a wildcard over all *.web.app sites.
+const allowedOrigins = new Set([
+  ...(process.env.CLIENT_URL || '').split(',').map((s) => s.trim()).filter(Boolean),
+  ...(process.env.FIREBASE_PROJECT_ID
+    ? [`https://${process.env.FIREBASE_PROJECT_ID}.web.app`, `https://${process.env.FIREBASE_PROJECT_ID}.firebaseapp.com`]
+    : []),
+  ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000', 'http://localhost:4173']),
+]);
+
 app.use(cors({
-  origin: (origin, callback) => {
-    const allowedOrigins = [
-      process.env.CLIENT_URL || 'http://localhost:3000',
-      'http://localhost:3000',
-      'http://localhost:4173', // Vite preview
-    ];
-    // Allow Firebase Hosting domains
-    if (!origin || allowedOrigins.includes(origin) || /\.web\.app$/.test(origin) || /\.firebaseapp\.com$/.test(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error(`CORS: Origin ${origin} not allowed.`));
-    }
-  },
+  origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Rate Limiting
+// Rate Limiting (per-route AI limits live in the route modules, keyed by user)
 // ──────────────────────────────────────────────────────────────────────────────
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 300,
+  max: 600,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'RATE_LIMIT', message: 'Too many requests. Please slow down.' },
-});
-
-const debateStartLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 20, // 20 debate starts per hour per IP
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'RATE_LIMIT', message: 'Too many debate starts. Try again later.' },
-  keyGenerator: (req) => req.user?.uid || req.ip,
 });
 
 app.use(generalLimiter);
@@ -83,8 +77,7 @@ app.use(generalLimiter);
 // ──────────────────────────────────────────────────────────────────────────────
 // Body Parsing & Logging
 // ──────────────────────────────────────────────────────────────────────────────
-app.use(express.json({ limit: '2mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '256kb' }));
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -94,9 +87,8 @@ app.get(['/health', '/api/health'], (req, res) => {
   res.json({
     status: 'ok',
     service: 'debateco-api',
-    version: '1.0.0',
+    version: '2.0.0',
     timestamp: new Date().toISOString(),
-    env: process.env.NODE_ENV,
   });
 });
 
@@ -104,9 +96,10 @@ app.get(['/health', '/api/health'], (req, res) => {
 // API Routes
 // ──────────────────────────────────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
-app.use('/api/debate', debateStartLimiter, debateRoutes);
+app.use('/api/debate', debateRoutes);
 app.use('/api/report', reportRoutes);
 app.use('/api/user', userRoutes);
+app.use('/api/public', publicRoutes);
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Error Handling (must be last)
@@ -115,17 +108,20 @@ app.use(notFound);
 app.use(errorHandler);
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Start Server
+// Start Server (skipped when imported by tests)
 // ──────────────────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`
-╔══════════════════════════════════════════╗
-║   DebateCo API Server                    ║
-║   Port: ${PORT}                              ║
-║   Env:  ${(process.env.NODE_ENV || 'development').padEnd(10)}                    ║
-║   GCP Project: ${(process.env.FIREBASE_PROJECT_ID || 'not-set').padEnd(25)}║
-╚══════════════════════════════════════════╝
-  `);
-});
+if (require.main === module) {
+  const server = app.listen(PORT, () => {
+    console.log(`DebateCo API listening on :${PORT} (${process.env.NODE_ENV || 'development'})`);
+  });
+
+  // Cloud Run sends SIGTERM before shutdown: stop headless loops and drain connections.
+  process.on('SIGTERM', () => {
+    console.log('SIGTERM received: shutting down.');
+    stopAllEngines();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 8000).unref();
+  });
+}
 
 module.exports = app;

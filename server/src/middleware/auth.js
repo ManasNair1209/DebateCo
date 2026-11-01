@@ -1,52 +1,51 @@
 /**
  * DebateCo - Firebase Auth Middleware
+ *
  * Verifies Firebase ID tokens on every protected route.
- * In local dev mode (or for demo tokens), gracefully falls back to mock user.
+ * The local-dev mock user exists ONLY when Firebase credentials are absent AND
+ * NODE_ENV is not "production". A missing/blank Authorization header is never
+ * treated as authenticated when real auth is configured.
  */
 const { getAuth, isRunningInMockMode } = require('../config/firebase');
 
-async function requireAuth(req, res, next) {
-  const authHeader = req.headers.authorization;
+const MOCK_USER = Object.freeze({
+  uid: 'user_moderator_alex',
+  email: 'alex.morgan@debateco.ai',
+  name: 'Alex Morgan',
+  picture: null,
+});
 
-  // Check for local dev / mock mode fallback
-  if (isRunningInMockMode() || !authHeader || authHeader === 'Bearer demo_token' || authHeader === 'Bearer guest_token') {
-    req.user = {
-      uid: 'user_moderator_alex',
-      email: 'alex.morgan@debateco.ai',
-      name: 'Alex Morgan',
-      picture: null,
-    };
+async function requireAuth(req, res, next) {
+  let mock;
+  try {
+    mock = isRunningInMockMode();
+  } catch (err) {
+    console.error(`[AUTH] ${err.message}`);
+    return res.status(503).json({ error: 'AUTH_UNAVAILABLE', message: 'Authentication is not configured on this server.' });
+  }
+  if (mock) {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ error: 'AUTH_UNAVAILABLE', message: 'Authentication is not configured on this server.' });
+    }
+    req.user = { ...MOCK_USER };
     return next();
   }
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
     return res.status(401).json({
       error: 'UNAUTHORIZED',
-      message: 'Missing or invalid Authorization header. Expected: Bearer <firebase-id-token>',
+      message: 'Missing or invalid Authorization header. Expected: Bearer <Firebase ID token>',
     });
   }
 
-  const idToken = authHeader.split('Bearer ')[1];
-
   try {
-    const auth = getAuth();
-    if (!auth) {
-      // Mock mode active
-      req.user = {
-        uid: 'user_moderator_alex',
-        email: 'alex.morgan@debateco.ai',
-        name: 'Alex Morgan',
-        picture: null,
-      };
-      return next();
-    }
-
-    const decodedToken = await auth.verifyIdToken(idToken);
+    const decoded = await getAuth().verifyIdToken(authHeader.slice('Bearer '.length));
     req.user = {
-      uid: decodedToken.uid,
-      email: decodedToken.email,
-      name: decodedToken.name || decodedToken.email?.split('@')[0],
-      picture: decodedToken.picture || null,
+      uid: decoded.uid,
+      email: decoded.email,
+      name: decoded.name || decoded.email?.split('@')[0],
+      picture: decoded.picture || null,
     };
     next();
   } catch (err) {

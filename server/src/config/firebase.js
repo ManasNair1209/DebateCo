@@ -12,6 +12,7 @@ const admin = require('firebase-admin');
 
 let firebaseApp = null;
 let isMockMode = false;
+let loggedMockNotice = false;
 
 // ──────────────────────────────────────────────────────────────────────────────
 // In-Memory Document Store (for Zero-Config Local Dev & Testing)
@@ -242,12 +243,21 @@ function getFirebaseApp() {
       isMockMode = false;
       return firebaseApp;
     } catch (err) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error(`Firebase credentials error in production: ${err.message}`);
+      }
       console.warn(`⚠️ Firebase credentials error: ${err.message}. Falling back to In-Memory Local Store.`);
       isMockMode = true;
       return null;
     }
   } else {
-    console.log(`ℹ️ No FIREBASE_PROJECT_ID configured. Running in Local Dev Mode (In-Memory Store active).`);
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Firebase credentials (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY) are required in production.');
+    }
+    if (!loggedMockNotice) {
+      loggedMockNotice = true;
+      console.log('ℹ️ No FIREBASE_PROJECT_ID configured. Running in Local Dev Mode (In-Memory Store active).');
+    }
     isMockMode = true;
     return null;
   }

@@ -6,8 +6,9 @@
 
 import { PRESET_TOPICS } from './debateData.js';
 import { aiEngine } from './aiEngine.js';
-import { authApi, debateApi, reportApi, userApi } from './api.js';
+import { authApi, debateApi, reportApi, userApi, publicApi } from './api.js';
 import { signInWithGoogle, signOutUser, onAuthChange } from './firebase.js';
+import { escapeHtml, safeUrl, showToast, verificationBadgeHtml, quoteBadgeHtml } from './safe.js';
 
 class DebateCoApp {
   constructor() {
@@ -21,6 +22,12 @@ class DebateCoApp {
     };
 
     this.sessionId = null;
+    this.turnInFlight = false;
+    this.publicMode = false; // read-only shared replay (/r/:token)
+    this.shareToken = null;
+    this.sideTab = 'evidence';
+    this.demoMode = false; // scripted replay of a preset debate (no key, no backend)
+    this.adjudication = null;
     this.pastSessions = [];
     this.selectedTopic = PRESET_TOPICS[0];
     this.totalRounds = 4;
@@ -43,6 +50,13 @@ class DebateCoApp {
     this.bindEvents();
     this.renderPresetChips();
     this.updateTopicDetails(this.selectedTopic);
+
+    // Public replay links (/r/:token) never require sign-in
+    const publicToken = /^\/r\/([A-Za-z0-9_-]{12,64})\/?$/.exec(window.location.pathname)?.[1];
+    if (publicToken) {
+      this.loadPublicReplay(publicToken);
+      return;
+    }
 
     // Start on view-auth until signed in
     this.switchView('view-auth');
@@ -196,6 +210,21 @@ class DebateCoApp {
       this.openConfigModal();
     });
 
+    // Side panel tabs, sharing
+    document.getElementById('tab-evidence')?.addEventListener('click', () => this.setSideTab('evidence'));
+    document.getElementById('tab-flow')?.addEventListener('click', () => this.setSideTab('flow'));
+    document.getElementById('btnShare')?.addEventListener('click', () => this.shareReport());
+    document.getElementById('btnUnshare')?.addEventListener('click', () => this.unshareReport());
+
+    // History list actions (open / resume / delete) via delegation
+    document.getElementById('history-list-container')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-history-action]');
+      if (!btn) return;
+      this.handleHistoryAction(btn.dataset.historyAction, btn.dataset.id);
+    });
+
+    this.initModalAccessibility();
+
     // History Modal Controls
     document.getElementById('close-history-btn')?.addEventListener('click', () => {
       this.closeHistoryModal();
@@ -318,7 +347,7 @@ class DebateCoApp {
     });
     document.querySelectorAll('.user-avatar-initials').forEach(el => {
       if (isAuthed && this.user.photoURL) {
-        el.innerHTML = `<img src="${this.user.photoURL}" alt="${this.user.name}" class="w-full h-full object-cover rounded-full" referrerpolicy="no-referrer">`;
+        el.innerHTML = `<img src="${safeUrl(this.user.photoURL)}" alt="${escapeHtml(this.user.name)}" class="w-full h-full object-cover rounded-full" referrerpolicy="no-referrer">`;
       } else {
         el.textContent = isAuthed ? this.user.initials : '--';
       }
@@ -381,7 +410,7 @@ class DebateCoApp {
           ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold shadow-xs'
           : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
       }`;
-      chip.innerHTML = `<span class="block truncate max-w-[280px]">${topic.title}</span>`;
+      chip.innerHTML = `<span class="block truncate max-w-[280px]">${escapeHtml(topic.title)}</span>`;
       chip.addEventListener('click', () => {
         this.selectTopic(topic);
       });
@@ -476,6 +505,10 @@ class DebateCoApp {
     if (est) est.textContent = `~${Math.round(this.totalRounds * 2)} min execution`;
   }
 
+  isLocalSession() {
+    return !this.sessionId || this.sessionId.startsWith('local-');
+  }
+
   async launchSession() {
     const launchBtn = document.getElementById('launch-session-btn');
     if (launchBtn) {
@@ -512,41 +545,51 @@ class DebateCoApp {
       };
     }
 
-    // Autonomous Agent Research Phase:
-    // Debater agents autonomously search the academic internet using Google Search Grounding.
-    // They verify authentic studies and ensure zero hallucinated sources.
-    try {
-      console.log(`🔍 Debater agents autonomously researching verified academic literature for: "${this.selectedTopic.resolution}"...`);
-      const verifiedCitations = await aiEngine.researchTopicEvidence({ resolution: this.selectedTopic.resolution });
-      if (verifiedCitations && verifiedCitations.length > 0) {
-        this.selectedTopic.citations = verifiedCitations;
-        console.log(`✓ Debater agents verified ${verifiedCitations.length} authentic academic studies (0 hallucinations).`);
-      }
-    } catch (researchErr) {
-      console.warn('Autonomous research error, applying verified academic literature fallback:', researchErr);
-      if (!this.selectedTopic.citations || this.selectedTopic.citations.length === 0) {
-        this.selectedTopic.citations = aiEngine.buildCuratedTopicReferences(this.selectedTopic.resolution);
-      }
-    }
+    this.adjudication = null;
+    this.selectedTopic = { ...this.selectedTopic, citations: [] };
+    const apiKey = aiEngine.getApiKey();
 
-    if (launchBtn) {
-      launchBtn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">sync</span><span>Synthesizing Dialectic Matrix...</span>`;
-    }
-
-    // Call backend API to create debate session
+    // Preferred path: the backend creates the session AND researches grounded evidence.
+    this.sessionId = null;
     try {
       const createRes = await debateApi.create({
         resolution: this.selectedTopic.resolution,
         totalRounds: this.totalRounds,
-        citations: this.selectedTopic.citations || [],
         presetTopicId: this.selectedTopic.id,
-        apiKey: aiEngine.apiKey,
+        apiKey,
       });
       this.sessionId = createRes.sessionId;
-      console.log('✓ Created debate session in cloud backend:', this.sessionId);
+      this.selectedTopic.citations = createRes.session?.citations || [];
     } catch (apiErr) {
-      console.warn('Backend create bypassed (using local session):', apiErr.message);
+      if (apiErr.code === 'INVALID_API_KEY') {
+        showToast('Gemini rejected that API key. Check it in AI Studio and try again.', 'error');
+        if (launchBtn) {
+          launchBtn.disabled = false;
+          launchBtn.innerHTML = `<span>Launch Dialectic Session</span><span class="material-symbols-outlined text-[20px]">arrow_forward</span>`;
+        }
+        return;
+      }
+      console.warn('Backend unavailable, running locally:', apiErr.message);
       this.sessionId = 'local-' + Date.now();
+      if (apiKey) {
+        showToast('Backend unreachable — running the debate directly from your browser.', 'warn');
+        if (launchBtn) launchBtn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">travel_explore</span><span>Researching sources...</span>`;
+        this.selectedTopic.citations = await aiEngine.researchTopicEvidence({ resolution: this.selectedTopic.resolution });
+      }
+    }
+
+    // Scripted replay is only for the zero-config demo: no key and no cloud session.
+    const preset = PRESET_TOPICS.find((t) => t.id === this.selectedTopic.id);
+    this.demoMode = this.isLocalSession() && !apiKey && !!preset?.turns?.length;
+    if (this.demoMode) {
+      this.selectedTopic = { ...preset };
+      this.selectedTopic.citations = (preset.citations || []).map((c) => ({ ...c, verification: 'curated' }));
+      showToast('Demo mode: replaying a scripted debate. Add a Gemini key for live AI debates.', 'info');
+    } else {
+      this.selectedTopic = { ...this.selectedTopic, turns: [], adjudication: null };
+      if (this.selectedTopic.citations.length === 0) {
+        showToast('No external sources were found. Agents will argue from reasoning alone.', 'warn');
+      }
     }
 
     if (launchBtn) {
@@ -598,23 +641,24 @@ class DebateCoApp {
       container.innerHTML = sessions.map(s => {
         const dateStr = s.createdAt ? new Date(s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent';
         const isEnded = s.status === 'ENDED';
-        const proScore = s.finalProScore || 88;
-        const conScore = s.finalConScore || 84;
+        const hasScores = Number.isFinite(s.finalProScore) && Number.isFinite(s.finalConScore);
+        const proScore = s.finalProScore;
+        const conScore = s.finalConScore;
         return `
           <div class="border border-slate-200 rounded-xl p-4 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-2.5 font-sans">
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-center gap-2">
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-sans font-bold uppercase ${
                   isEnded ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }">${s.status}</span>
-                <span class="text-xs text-slate-400 font-sans">${dateStr}</span>
+                }">${escapeHtml(s.status)}</span>
+                <span class="text-xs text-slate-400 font-sans">${escapeHtml(dateStr)}</span>
               </div>
-              <span class="text-xs font-sans font-bold text-slate-700">${s.totalRounds} Rounds</span>
+              <span class="text-xs font-sans font-bold text-slate-700">${Number(s.totalRounds) || 0} Rounds</span>
             </div>
-            <p class="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">“${s.resolution}”</p>
-            ${isEnded ? `
+            <p class="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">“${escapeHtml(s.resolution)}”</p>
+            ${isEnded && hasScores ? `
               <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
-                <span class="text-slate-600 font-sans font-medium">${s.verdict || `Affirmed (${proScore} to ${conScore})`}</span>
+                <span class="text-slate-600 font-sans font-medium">${escapeHtml(s.verdict || '')}</span>
                 <div class="flex items-center gap-2 font-sans font-bold">
                   <span class="text-blue-600">Pro: ${proScore}</span>
                   <span class="text-slate-300">•</span>
@@ -622,6 +666,10 @@ class DebateCoApp {
                 </div>
               </div>
             ` : ''}
+            <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 text-xs font-sans font-semibold">
+              <button type="button" data-history-action="delete" data-id="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors">Delete</button>
+              <button type="button" data-history-action="${isEnded ? 'open' : 'resume'}" data-id="${escapeHtml(s.id)}" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors">${isEnded ? 'Open report' : 'Resume'}</button>
+            </div>
           </div>
         `;
       }).join('');
@@ -629,7 +677,7 @@ class DebateCoApp {
       container.innerHTML = `
         <div class="flex flex-col items-center justify-center py-10 text-slate-400 gap-2">
           <span class="material-symbols-outlined text-[36px] text-amber-500">cloud_off</span>
-          <p class="text-xs font-sans text-slate-600">Could not connect to database: ${err.message}</p>
+          <p class="text-xs font-sans text-slate-600">Could not connect to database: ${escapeHtml(err.message)}</p>
         </div>
       `;
     }
@@ -675,7 +723,6 @@ class DebateCoApp {
     const totalTurns = this.totalRounds * 2;
     this.updateStatus('Streaming', 'running');
     this.updateProgressIndicator(0, totalTurns, 1, this.totalRounds);
-    this.updateTelemetry({ logos: 88, refutation: 82, citations: 0 });
 
     this.clearTurnTimers();
     this.nextTurn();
@@ -762,7 +809,7 @@ class DebateCoApp {
   }
 
   async nextTurn(forceStep = false) {
-    if ((this.isPaused && !forceStep) || this.isEnded || (this.isIntervenePaused && !forceStep)) {
+    if ((this.isPaused && !forceStep) || this.isEnded || (this.isIntervenePaused && !forceStep) || this.turnInFlight) {
       return;
     }
 
@@ -784,118 +831,22 @@ class DebateCoApp {
     // Show typing / synthesizing indicator with left/right alignment
     this.showTypingIndicator(isPro, poiToAddress ? `Synthesizing response to Moderator POI...` : null);
 
-    // Ensure verified citations exist for this topic
-    if (!this.selectedTopic.citations || this.selectedTopic.citations.length === 0) {
-      try {
-        console.log(`[DebateCo Arena] Sourcing verified internet evidence for: "${this.selectedTopic.resolution}"...`);
-        this.selectedTopic.citations = await aiEngine.researchTopicEvidence({ resolution: this.selectedTopic.resolution });
-      } catch (err) {
-        this.selectedTopic.citations = aiEngine.buildCuratedTopicReferences(this.selectedTopic.resolution);
-      }
-    }
-
-    // Get turn data: pre-authored or dynamic via Gemini
+    this.turnInFlight = true;
     let turnData;
-    if (this.selectedTopic.turns && this.selectedTopic.turns[turnIndex] && !poiToAddress) {
-      turnData = { ...this.selectedTopic.turns[turnIndex] };
-    } else {
-      turnData = await aiEngine.generateDynamicTurn({
-        topic: this.selectedTopic.resolution,
-        roundNumber: currentRound,
-        totalRounds: this.totalRounds,
-        speakerRole,
-        history: this.recordedTurns,
-        citations: this.selectedTopic.citations || [],
-        poi: poiToAddress
-      });
+    try {
+      turnData = await this.fetchTurn({ turnIndex, currentRound, speakerRole, poiToAddress });
+    } finally {
+      this.turnInFlight = false;
+      this.removeTypingIndicator();
+      this.removeDraft();
+    }
+    if (!turnData || this.isEnded) {
+      // The turn never happened, so the moderator's POI must not be lost.
+      if (poiToAddress && !this.isEnded) this.pendingPoi = poiToAddress;
+      return; // finished, stopped, or could not be produced
     }
 
-    this.removeTypingIndicator();
-
-    if (poiToAddress) {
-      turnData.addressedPoi = poiToAddress;
-    }
-
-    // Normalize turn properties
-    turnData.round = currentRound;
-    turnData.speaker = isPro ? 'Agent Pro' : 'Agent Con';
-    turnData.role = isPro ? 'Affirmative' : 'Negative';
-    turnData.stance = speakerRole;
-    turnData.score = turnData.score || Number((8.4 + Math.random() * 1.2).toFixed(1));
-    turnData.stage = poiToAddress 
-      ? 'Moderator POI Response' 
-      : (turnData.stage || (isPro ? (currentRound === 1 ? 'Opening Framework' : 'Affirmative Contention') : (currentRound === 1 ? 'Initial Rebuttal' : 'Negative Clash')));
-    turnData.paragraphs = this.formatParagraphs(turnData);
-
-    // Extract citations referenced in this statement
-    const fullText = turnData.paragraphs.join(' ');
-    const turnCitations = [];
-    const availableCitations = this.selectedTopic.citations || [];
-
-    // Look for explicit tags like [Ref #1], [Ref #2], [ref-1], etc.
-    const tagMatches = fullText.match(/\[(Ref\s*#?\s*\d+|ref-[a-z0-9-]+)\]/gi) || [];
-    const normalizedTags = tagMatches.map(t => t.replace(/[\[\]]/g, '').trim().toLowerCase().replace(/\s+/g, ''));
-
-    availableCitations.forEach(c => {
-      const tagNorm = c.tag.toLowerCase().replace(/\s+/g, '');
-      const idNorm = c.id.toLowerCase().replace(/\s+/g, '');
-      const isExplicitlyCited = normalizedTags.some(t => t === tagNorm || t === idNorm);
-      if (isExplicitlyCited && !turnCitations.some(tc => tc.id === c.id)) {
-        turnCitations.push(c);
-      }
-    });
-
-    // Also match author or institution names if mentioned
-    if (turnCitations.length === 0) {
-      availableCitations.forEach(c => {
-        if (c.author && fullText.toLowerCase().includes(c.author.toLowerCase())) {
-          if (!turnCitations.some(tc => tc.id === c.id)) turnCitations.push(c);
-        }
-      });
-    }
-
-    // Strictly ensure that turn contains and grounds itself in at least one verified citation
-    if (turnCitations.length === 0 && availableCitations.length > 0) {
-      const uncitedStance = availableCitations.find(c => c.stance === speakerRole && !this.citedReferences.has(c.id))
-        || availableCitations.find(c => c.stance === speakerRole)
-        || availableCitations[0];
-      if (uncitedStance) {
-        turnCitations.push(uncitedStance);
-        if (turnData.paragraphs.length >= 2) {
-          turnData.paragraphs[1] = `${turnData.paragraphs[1]} As documented by ${uncitedStance.author} (${uncitedStance.source}), "${uncitedStance.quote}" [${uncitedStance.tag}].`;
-        } else if (turnData.paragraphs.length === 1) {
-          turnData.paragraphs[0] = `${turnData.paragraphs[0]} As documented by ${uncitedStance.author} (${uncitedStance.source}), "${uncitedStance.quote}" [${uncitedStance.tag}].`;
-        }
-      }
-    }
-
-    // Unlock any newly cited references ONLY AFTER this statement has referenced them
-    turnCitations.forEach(c => {
-      if (!this.citedReferences.has(c.id)) {
-        this.citedReferences.set(c.id, {
-          ...c,
-          firstCitedBy: turnData.speaker,
-          firstCitedRole: turnData.role,
-          firstCitedRound: currentRound,
-          firstCitedTurn: turnIndex + 1
-        });
-      }
-    });
-
-    // Re-render Verified References in the right panel with newly unlocked evidence
-    this.renderReferences(Array.from(this.citedReferences.values()));
-
-    this.recordedTurns.push(turnData);
-    this.appendTurnCard(turnData, turnCitations);
-
-    // Telemetry updates
-    const dynamicLogos = Number((86 + (currentRound * 1.5) + (Math.random() * 2)).toFixed(1));
-    const dynamicRef = Number((80 + (currentRound * 1.8) + (Math.random() * 3)).toFixed(1));
-    this.updateTelemetry({
-      logos: Math.min(98, dynamicLogos),
-      refutation: Math.min(97, dynamicRef),
-      citations: this.citedReferences.size
-    });
+    this.registerTurn(turnData, turnIndex, currentRound);
 
     this.updateProgressIndicator(this.recordedTurns.length, totalTurns, currentRound, this.totalRounds);
 
@@ -913,6 +864,480 @@ class DebateCoApp {
 
     // Schedule next turn: Waits for audio completion if Voice is On!
     this.scheduleNextTurnAfterSpeech(turnData);
+  }
+
+  /**
+   * Produces the next speech. Order of preference:
+   *  1. scripted demo replay (demoMode only)
+   *  2. backend /turn (generates, persists, consumes queued POIs)
+   *  3. in-browser generation with the shared AI core
+   * Returns null when the debate is complete or generation must stop.
+   */
+  async fetchTurn({ turnIndex, currentRound, speakerRole, poiToAddress }) {
+    if (this.demoMode) {
+      const scripted = this.selectedTopic.turns?.[turnIndex];
+      if (scripted && !poiToAddress) return { ...scripted, scripted: true, aiGenerated: false };
+    }
+
+    const isPro = speakerRole === 'pro';
+    const onDraft = (paragraphs) => this.renderDraft(isPro, paragraphs);
+
+    if (!this.isLocalSession()) {
+      try {
+        const res = await this.requestCloudTurn(turnIndex, onDraft);
+        // Evidence may have been researched during this request (e.g. after a transient create failure).
+        if (res.citations?.length && !(this.selectedTopic.citations || []).length) {
+          this.selectedTopic.citations = res.citations;
+        }
+        if (!res.turn) {
+          this.endDebate();
+          return null;
+        }
+        return res.turn;
+      } catch (err) {
+        if (err.code === 'SESSION_ENDED') {
+          this.endDebate();
+          return null;
+        }
+        if (err.code === 'INVALID_API_KEY') {
+          this.removeTypingIndicator();
+          showToast('Gemini rejected your API key. Update it and resume.', 'error');
+          this.isPaused = true;
+          this.updateStatus('Paused (API key rejected)', 'paused');
+          return null;
+        }
+        if (err.code === 'TURN_IN_PROGRESS') return null;
+        console.warn('Backend turn failed, continuing locally:', err.message);
+        showToast('Backend unavailable — continuing this debate locally. The transcript will not be saved to your history.', 'warn');
+        this.sessionId = 'local-' + Date.now();
+      }
+    }
+
+    return aiEngine.generateDynamicTurn({
+      topic: this.selectedTopic.resolution,
+      roundNumber: currentRound,
+      totalRounds: this.totalRounds,
+      speakerRole,
+      history: this.recordedTurns,
+      citations: this.selectedTopic.citations || [],
+      poi: poiToAddress,
+      onDraft,
+    });
+  }
+
+  /**
+   * Prefers the streaming endpoint. If the stream breaks after the server already saved the
+   * speech, recover it from the session instead of requesting (and skipping to) the next one.
+   */
+  async requestCloudTurn(turnIndex, onDraft) {
+    try {
+      return await debateApi.turnStream(this.sessionId, aiEngine.getApiKey(), onDraft);
+    } catch (err) {
+      const streamUnavailable = err.status === 404 || err.code === 'NOT_FOUND';
+      const interrupted = err.code === 'STREAM_INTERRUPTED' || err instanceof TypeError;
+      if (!streamUnavailable && !interrupted) throw err;
+      if (interrupted) {
+        const saved = (await debateApi.get(this.sessionId).catch(() => null))?.turns?.[turnIndex];
+        if (saved) return { turn: saved, citations: [], done: false };
+      }
+      return debateApi.turn(this.sessionId, aiEngine.getApiKey());
+    }
+  }
+
+  /**
+   * Normalizes a speech, unlocks the evidence it cites, records it, and renders it.
+   * Shared by live debates, history replays and public replays.
+   */
+  registerTurn(turnData, turnIndex, currentRound) {
+    const isPro = turnIndex % 2 === 0;
+    const speakerRole = isPro ? 'pro' : 'con';
+    turnData.round = currentRound;
+    turnData.roundNumber = currentRound;
+    turnData.speaker = isPro ? 'Agent Pro' : 'Agent Con';
+    turnData.role = isPro ? 'Affirmative' : 'Negative';
+    turnData.stance = speakerRole;
+    turnData.stage = turnData.stage || (isPro ? 'Affirmative Argument' : 'Negative Rebuttal');
+    turnData.paragraphs = this.formatParagraphs(turnData);
+    turnData.scoreNote = turnData.scoreNote || '';
+
+    // Resolve which evidence this speech actually cited
+    const fullText = turnData.paragraphs.join(' ');
+    const availableCitations = this.selectedTopic.citations || [];
+    const cited = new Set((fullText.match(/\[\s*Ref\s*#?\s*(\d+)\s*\]/gi) || []).map((t) => `ref-${t.match(/\d+/)[0]}`));
+    const turnCitations = availableCitations.filter((c) => cited.has(String(c.id).toLowerCase()) || cited.has(`ref-${String(c.tag).match(/\d+/)?.[0]}`));
+
+    // Unlock newly cited references only after a speech has used them
+    turnCitations.forEach((c) => {
+      if (!this.citedReferences.has(c.id)) {
+        this.citedReferences.set(c.id, {
+          ...c,
+          firstCitedBy: turnData.speaker,
+          firstCitedRole: turnData.role,
+          firstCitedRound: currentRound,
+          firstCitedTurn: turnIndex + 1,
+        });
+      }
+    });
+    this.renderReferences(Array.from(this.citedReferences.values()));
+
+    this.recordedTurns.push(turnData);
+    this.appendTurnCard(turnData, turnCitations);
+    this.renderFlow();
+    return turnCitations;
+  }
+
+
+  /* --------------------------------------------------------------------------
+     Argument Flow (side panel + report)
+     -------------------------------------------------------------------------- */
+  setSideTab(tab) {
+    this.sideTab = tab;
+    const showFlow = tab === 'flow';
+    const refs = document.getElementById('references-list');
+    const flow = document.getElementById('flow-panel');
+    refs?.classList.toggle('hidden', showFlow);
+    flow?.classList.toggle('hidden', !showFlow);
+    flow?.classList.toggle('flex', showFlow);
+    const on = 'flex-1 px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-2xs transition-all';
+    const off = 'flex-1 px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all';
+    const evTab = document.getElementById('tab-evidence');
+    const flTab = document.getElementById('tab-flow');
+    if (evTab) { evTab.className = showFlow ? off : on; evTab.setAttribute('aria-selected', String(!showFlow)); }
+    if (flTab) { flTab.className = showFlow ? on : off; flTab.setAttribute('aria-selected', String(showFlow)); }
+    if (showFlow) this.renderFlow();
+  }
+
+  renderFlow() {
+    const panel = document.getElementById('flow-panel');
+    if (panel) panel.innerHTML = this.flowHtml(this.recordedTurns, this.totalRounds);
+
+    const flTab = document.getElementById('tab-flow');
+    if (flTab && this.sideTab !== 'flow') {
+      const dropped = this.recordedTurns.length ? aiEngine.flow(this.recordedTurns, this.totalRounds).nodes.filter((n) => n.status === 'dropped').length : 0;
+      flTab.textContent = dropped ? `Argument Flow · ${dropped} dropped` : 'Argument Flow';
+    }
+  }
+
+  momentumSvg(momentum) {
+    const points = momentum.map((v, i) => ({ v, i })).filter((p) => p.v !== null);
+    if (points.length < 2) {
+      return '<p class="text-xs text-slate-400 font-sans">The quality-gap chart appears once both sides have spoken twice.</p>';
+    }
+    const W = 300;
+    const H = 84;
+    const maxAbs = Math.max(2, ...points.map((p) => Math.abs(p.v)));
+    const x = (i) => (momentum.length > 1 ? (i / (momentum.length - 1)) * (W - 16) + 8 : W / 2);
+    const y = (v) => H / 2 - (v / maxAbs) * (H / 2 - 10);
+    const line = points.map((p) => `${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+    const last = points[points.length - 1].v;
+    const leader = last > 0.15 ? 'Agent Pro leads' : last < -0.15 ? 'Agent Con leads' : 'Level';
+    return `
+      <figure class="m-0">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Quality gap between Pro and Con over the debate. Currently: ${leader}." class="w-full h-24 rounded-xl bg-slate-50 border border-slate-200">
+          <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#cbd5e1" stroke-dasharray="3 3"/>
+          <text x="6" y="12" font-size="8" fill="#0150d4" font-family="sans-serif">Pro ahead</text>
+          <text x="6" y="${H - 5}" font-size="8" fill="#059669" font-family="sans-serif">Con ahead</text>
+          <polyline fill="none" stroke="#0150d4" stroke-width="2" stroke-linejoin="round" points="${line}"/>
+          ${points.map((p) => `<circle cx="${x(p.i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="2.6" fill="${p.v >= 0 ? '#0150d4' : '#059669'}"/>`).join('')}
+        </svg>
+        <figcaption class="text-[11px] text-slate-500 font-sans mt-1">Running average quality index, Pro minus Con · now: <strong>${leader}</strong></figcaption>
+      </figure>`;
+  }
+
+  flowHtml(turns, totalRounds) {
+    if (!turns.length) {
+      return '<div class="text-center text-xs text-slate-400 font-sans py-10">The argument flow builds as the debate progresses.</div>';
+    }
+    const flow = aiEngine.flow(turns, totalRounds);
+    const chip = {
+      answered: (n) => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Answered by ${n.answeredBy.map((k) => `T${k}`).join(', ')}</span>`,
+      dropped: () => '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">Dropped</span>',
+      closing: () => '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">Closing</span>',
+      open: () => '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">Awaiting reply</span>',
+    };
+    const rows = flow.nodes.map((n) => {
+      const pro = n.stance === 'pro';
+      return `
+        <li class="flex ${pro ? 'justify-start' : 'justify-end'}">
+          <div class="max-w-[92%] rounded-xl border p-2.5 font-sans ${pro ? 'bg-blue-50/60 border-blue-200' : 'bg-emerald-50/60 border-emerald-200'}">
+            <div class="flex items-center gap-1.5 flex-wrap mb-1">
+              <span class="text-[10px] font-bold ${pro ? 'text-blue-700' : 'text-emerald-700'}">T${n.n} · ${pro ? 'Pro' : 'Con'} · R${Number(n.round)}</span>
+              ${(chip[n.status] || chip.open)(n)}
+            </div>
+            <p class="text-xs text-slate-800 leading-snug">${escapeHtml(n.claim)}</p>
+          </div>
+        </li>`;
+    }).join('');
+    return `
+      <div class="flex flex-col gap-3 font-sans">
+        ${this.momentumSvg(flow.momentum)}
+        <div class="flex items-center gap-2 flex-wrap text-[11px] font-semibold text-slate-600">
+          <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">Pro: ${flow.answered.pro} answered · ${flow.dropped.pro} dropped</span>
+          <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Con: ${flow.answered.con} answered · ${flow.dropped.con} dropped</span>
+        </div>
+        <ol class="flex flex-col gap-2 list-none m-0 p-0">${rows}</ol>
+      </div>`;
+  }
+
+  /* --------------------------------------------------------------------------
+     Session hydration: history replay, resume, public share links
+     -------------------------------------------------------------------------- */
+  resetArenaState() {
+    this.clearTurnTimers();
+    aiEngine.stopSpeech();
+    this.recordedTurns = [];
+    this.citedReferences = new Map();
+    this.adjudication = null;
+    this.pendingPoi = null;
+    this.demoMode = false;
+    this.isEnded = false;
+    this.isPaused = false;
+    this.isIntervenePaused = false;
+    this.turnInFlight = false;
+    this.shareToken = null;
+    this.reportDate = null;
+    document.getElementById('chat-thread')?.replaceChildren();
+    this.setSideTab('evidence');
+    const pauseBtn = document.getElementById('btn-pause-play');
+    if (pauseBtn) {
+      pauseBtn.disabled = false;
+      pauseBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+    }
+    const icon = document.getElementById('icon-pause-play');
+    const text = document.getElementById('text-pause-play');
+    if (icon) icon.textContent = 'pause';
+    if (text) text.textContent = 'Pause';
+  }
+
+  /** Rebuilds the arena from a saved session. `turns` are the persisted speeches, in order. */
+  hydrateSession({ resolution, totalRounds, citations, presetTopicId, createdAt }, turns) {
+    this.selectedTopic = {
+      id: presetTopicId || 'saved',
+      title: String(resolution || '').slice(0, 36),
+      resolution,
+      citations: citations || [],
+      turns: [],
+      adjudication: null,
+    };
+    this.totalRounds = totalRounds;
+    this.reportDate = createdAt || null;
+    this.updateTopicDetails(this.selectedTopic);
+    turns.forEach((t, i) => this.registerTurn({ ...t }, i, Math.floor(i / 2) + 1));
+    this.updateProgressIndicator(this.recordedTurns.length, totalRounds * 2, Math.max(1, Math.ceil(this.recordedTurns.length / 2)), totalRounds);
+  }
+
+  async openSessionFromHistory(sessionId) {
+    let detail;
+    let reportData = null;
+    try {
+      [detail, reportData] = await Promise.all([debateApi.get(sessionId), reportApi.get(sessionId).catch(() => null)]);
+    } catch (err) {
+      showToast(`Could not open that debate: ${err.message}`, 'error');
+      return;
+    }
+    const { session, turns } = detail;
+    this.closeHistoryModal();
+    this.resetArenaState();
+    this.sessionId = sessionId;
+    this.shareToken = session.shared ? session.shareToken : null;
+    this.hydrateSession(session, turns);
+    this.updateShareUi();
+
+    if (session.status === 'ENDED') {
+      this.isEnded = true;
+      this.isPaused = true;
+      this.adjudication = reportData?.report || null;
+      this.updateStatus('Session completed (saved debate)', 'ended');
+      const pauseBtn = document.getElementById('btn-pause-play');
+      if (pauseBtn) {
+        pauseBtn.disabled = true;
+        pauseBtn.classList.add('opacity-50', 'cursor-not-allowed');
+      }
+      this.openReportView();
+      return;
+    }
+
+    // Unfinished: pick up exactly where it stopped (the server keeps /turn idempotent).
+    this.switchView('view-arena');
+    if (turns.length >= session.totalRounds * 2) {
+      this.endDebate();
+      return;
+    }
+    this.updateStatus('Streaming', 'running');
+    showToast(`Resuming at speech ${turns.length + 1} of ${session.totalRounds * 2}.`, 'info');
+    this.nextTurn();
+  }
+
+  async handleHistoryAction(action, id) {
+    if (!id) return;
+    if (action === 'open' || action === 'resume') {
+      await this.openSessionFromHistory(id);
+    } else if (action === 'delete') {
+      if (!window.confirm('Delete this debate from your history? This cannot be undone.')) return;
+      try {
+        await debateApi.delete(id);
+        showToast('Debate deleted.', 'success');
+      } catch (err) {
+        showToast(`Could not delete: ${err.message}`, 'error');
+      }
+      this.openHistoryModal();
+    }
+  }
+
+  async loadPublicReplay(token) {
+    this.publicMode = true;
+    document.getElementById('header-nav')?.style.setProperty('display', 'none');
+    document.getElementById('header-user-container')?.style.setProperty('display', 'none');
+    try {
+      const data = await publicApi.get(token);
+      this.resetArenaState();
+      this.hydrateSession(data, data.turns);
+      this.isEnded = true;
+      this.isPaused = true;
+      this.adjudication = data.report || aiEngine.heuristicAdjudication(this.recordedTurns, data.resolution);
+      document.title = `Debate: ${String(data.resolution).replace(/^Resolved:\s*/i, '').slice(0, 80)} — DebateCo`;
+      const banner = document.getElementById('public-banner');
+      banner?.classList.remove('hidden');
+      banner?.classList.add('flex');
+      ['btnBackToArena', 'btnShare', 'btnUnshare'].forEach((id) => document.getElementById(id)?.classList.add('hidden'));
+      this.renderFullAdjudicationReport();
+      this.switchView('view-report');
+    } catch (err) {
+      const main = document.getElementById('view-report');
+      if (main) {
+        main.innerHTML = `
+          <div class="max-w-lg mx-auto mt-24 text-center font-sans flex flex-col items-center gap-3">
+            <span class="material-symbols-outlined text-[44px] text-slate-300">link_off</span>
+            <h1 class="text-xl font-bold text-slate-900">This shared debate isn't available</h1>
+            <p class="text-sm text-slate-500">${escapeHtml(err.message)} The owner may have stopped sharing it.</p>
+            <a href="/" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">Go to DebateCo</a>
+          </div>`;
+      }
+      this.switchView('view-report');
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     Sharing
+     -------------------------------------------------------------------------- */
+  updateShareUi() {
+    const label = document.getElementById('btnShareLabel');
+    const unshare = document.getElementById('btnUnshare');
+    if (label) label.textContent = this.shareToken ? 'Copy link' : 'Share';
+    unshare?.classList.toggle('hidden', !this.shareToken);
+    unshare?.classList.toggle('flex', !!this.shareToken);
+  }
+
+  async shareReport() {
+    if (this.publicMode) return;
+    if (this.isLocalSession()) {
+      showToast('Sharing needs a debate saved by the backend. Sign in and run it through the server.', 'warn');
+      return;
+    }
+    try {
+      const res = await reportApi.share(this.sessionId);
+      this.shareToken = res.shareToken;
+      this.updateShareUi();
+      const url = `${window.location.origin}${res.path}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('Public link copied to your clipboard.', 'success');
+      } catch {
+        showToast(`Public link: ${url}`, 'info');
+      }
+    } catch (err) {
+      showToast(err.code === 'NOT_FINISHED' ? 'Finish the debate before sharing it.' : `Could not create a link: ${err.message}`, 'error');
+    }
+  }
+
+  async unshareReport() {
+    try {
+      await reportApi.unshare(this.sessionId);
+      this.shareToken = null;
+      this.updateShareUi();
+      showToast('The public link no longer works.', 'success');
+    } catch (err) {
+      showToast(`Could not stop sharing: ${err.message}`, 'error');
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     Modal accessibility: aria-hidden, focus on open/return on close, Escape, focus trap
+     -------------------------------------------------------------------------- */
+  initModalAccessibility() {
+    const closers = {
+      'modal-config': () => this.closeConfigModal(),
+      'modal-report-summary': () => this.closeReportSummaryModal(),
+      'modal-history': () => this.closeHistoryModal(),
+    };
+    const focusable = 'a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])';
+    const state = new Map();
+
+    Object.keys(closers).forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      state.set(id, { open: false, returnTo: null });
+      new MutationObserver(() => {
+        const open = !el.classList.contains('hidden');
+        const st = state.get(id);
+        if (open === st.open) return;
+        st.open = open;
+        el.setAttribute('aria-hidden', String(!open));
+        if (open) {
+          st.returnTo = document.activeElement;
+          el.querySelector(focusable)?.focus();
+        } else if (st.returnTo?.isConnected) {
+          st.returnTo.focus?.();
+        }
+      }).observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const openId = [...state.entries()].find(([, st]) => st.open)?.[0];
+      if (!openId) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closers[openId]();
+      } else if (e.key === 'Tab') {
+        const items = [...document.getElementById(openId).querySelectorAll(focusable)].filter((n) => n.offsetParent !== null);
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Live speech drafts (streaming)
+     -------------------------------------------------------------------------- */
+  renderDraft(isPro, paragraphs) {
+    const thread = document.getElementById('chat-thread');
+    if (!thread || !paragraphs?.length) return;
+    let node = document.getElementById('draft-card-node');
+    if (!node) {
+      this.removeTypingIndicator();
+      node = document.createElement('div');
+      node.id = 'draft-card-node';
+      node.className = `w-full flex ${isPro ? 'justify-start' : 'justify-end'}`;
+      node.innerHTML = `
+        <div class="w-full max-w-[92%] sm:max-w-[78%] rounded-2xl border p-4 sm:p-5 shadow-xs ${
+          isPro ? 'bg-gradient-to-br from-blue-50/70 via-white to-white border-blue-200/90 rounded-tl-sm' : 'bg-gradient-to-br from-emerald-50/60 via-white to-white border-emerald-200/90 rounded-tr-sm'
+        }">
+          <div class="text-[11px] font-bold uppercase tracking-wider mb-2 ${isPro ? 'text-blue-700' : 'text-emerald-700'} font-sans">${isPro ? 'Agent Pro' : 'Agent Con'} • speaking…</div>
+          <div data-draft-body class="space-y-2 font-sans"></div>
+        </div>`;
+      thread.appendChild(node);
+    }
+    node.querySelector('[data-draft-body]').innerHTML = paragraphs
+      .map((p, i) => `<p class="text-[14px] sm:text-[14.5px] leading-relaxed text-slate-800 ${i === paragraphs.length - 1 ? 'draft-caret' : ''}">${escapeHtml(p)}</p>`)
+      .join('');
+    thread.scrollTop = thread.scrollHeight;
+  }
+
+  removeDraft() {
+    document.getElementById('draft-card-node')?.remove();
   }
 
   formatParagraphs(turnData) {
@@ -996,16 +1421,14 @@ class DebateCoApp {
     // Align conversation texts: Left for Pro, Right for Con
     card.className = `w-full flex ${isPro ? 'justify-start' : 'justify-end'} animate-in fade-in slide-in-from-bottom-2 duration-300`;
 
-    // Format paragraphs with interactive citations
+    // Escape first, then turn validated [Ref #N] tags into interactive chips
     const formattedParagraphs = (turn.paragraphs || []).map(p => {
-      const interactiveP = p.replace(/\[(Ref\s*#?\s*\d+|ref-[a-z0-9-]+|[A-Z][a-zA-Z\s&]+(?:,\s*\d{4})?)\]/gi, (match) => {
-        const numMatch = match.match(/\d+/);
-        const refId = numMatch ? `ref-${numMatch[0]}` : match.replace(/[\[\]]/g, '').toLowerCase().replace(/\s+/g, '-');
+      const interactiveP = escapeHtml(p).replace(/\[\s*Ref\s*#?\s*(\d+)\s*\]/gi, (match, num) => {
         return `<button type="button" class="inline-flex items-center gap-1 font-sans font-semibold mx-1 px-2 py-0.5 rounded text-xs transition-all border ${
           isPro 
             ? 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100 hover:shadow-2xs' 
             : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 hover:shadow-2xs'
-        }" onclick="window.debateCoApp.focusReference('${refId}')"><span class="material-symbols-outlined text-[13px]">open_in_new</span><span>${match}</span></button>`;
+        }" onclick="window.debateCoApp.focusReference('ref-${Number(num)}')"><span class="material-symbols-outlined text-[13px]">open_in_new</span><span>Ref #${Number(num)}</span></button>`;
       });
       return `<p class="text-[14px] sm:text-[14.5px] leading-relaxed text-slate-800 font-sans tracking-normal">${interactiveP}</p>`;
     }).join('');
@@ -1023,16 +1446,16 @@ class DebateCoApp {
             ${turnCitations.map(c => `
               <div class="p-3 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 hover:shadow-xs transition-all flex flex-col gap-1.5 text-xs cursor-pointer group font-sans border-l-3 ${
                 c.stance === 'pro' ? 'border-l-blue-600' : 'border-l-emerald-600'
-              }" onclick="window.debateCoApp.focusReference('${c.id}')">
+              }" onclick="window.debateCoApp.focusReference('ref-${Number(String(c.id).replace(/\D/g, '')) || 0}')">
                 <div class="flex items-center justify-between gap-1">
                   <span class="font-sans font-bold text-[11px] ${c.stance === 'pro' ? 'text-blue-700 bg-blue-50 border border-blue-200/80' : 'text-emerald-700 bg-emerald-50 border border-emerald-200/80'} px-2 py-0.5 rounded-md flex items-center gap-1 shadow-2xs">
                     <span class="w-1.5 h-1.5 rounded-full ${c.stance === 'pro' ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
-                    <span>${c.tag}</span>
+                    <span>${escapeHtml(c.tag)}</span>
                   </span>
-                  <span class="text-[11px] text-slate-500 font-sans truncate max-w-[160px] font-medium">${c.source}</span>
+                  <span class="text-[11px] text-slate-500 font-sans truncate max-w-[160px] font-medium">${escapeHtml(c.source)}</span>
                 </div>
-                <h5 class="font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1 font-sans">${c.title}</h5>
-                <p class="text-slate-600 italic text-[11px] line-clamp-2 font-sans">“${c.quote}”</p>
+                <h5 class="font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1 font-sans">${escapeHtml(c.title)}</h5>
+                <p class="text-slate-600 italic text-[11px] line-clamp-2 font-sans">“${escapeHtml(c.quote)}”</p>
               </div>
             `).join('')}
           </div>
@@ -1055,31 +1478,31 @@ class DebateCoApp {
               <span class="material-symbols-outlined text-[18px]">${isPro ? 'psychology' : 'smart_toy'}</span>
             </div>
             <div>
-              <span class="font-bold text-sm sm:text-base ${isPro ? 'text-blue-900' : 'text-emerald-900'} font-sans">${turn.speaker}</span>
-              <span class="text-xs text-slate-500 font-sans ml-2 font-medium">${turn.stage}</span>
+              <span class="font-bold text-sm sm:text-base ${isPro ? 'text-blue-900' : 'text-emerald-900'} font-sans">${escapeHtml(turn.speaker)}</span>
+              <span class="text-xs text-slate-500 font-sans ml-2 font-medium">${escapeHtml(turn.stage)}</span>
             </div>
           </div>
 
           <!-- Badges (Clean Sans-Serif Fonts, NO Monospace Typewriter Font!) -->
           <div class="flex items-center gap-2 flex-wrap font-sans">
-            ${turn.isAiGenerated ? `
-              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1.5 shadow-2xs">
+            ${turn.aiGenerated ? `
+              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1.5 shadow-2xs" title="${escapeHtml(turn.modelUsed || 'Gemini')}">
                 <span class="w-1.5 h-1.5 rounded-full bg-indigo-600"></span>
                 <span>Gemini AI</span>
               </span>
             ` : `
-              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1.5 shadow-2xs" title="${turn.fallbackReason || 'Procedural engine'}">
+              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1.5 shadow-2xs" title="${turn.scripted ? 'Pre-written demo speech' : 'AI was unavailable; a template speech was used'}">
                 <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-                <span>Procedural Fallback</span>
+                <span>${turn.scripted ? 'Scripted Demo' : 'Offline Template'}</span>
               </span>
             `}
             <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs">
-              Round ${turn.round} of ${this.totalRounds}
+              Round ${Number(turn.round)} of ${this.totalRounds}
             </span>
             <span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${
               isPro ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
             } shadow-2xs">
-              Score: ${turn.score} / 10
+              Quality: ${Number(turn.score).toFixed(1)} / 10
             </span>
             ${turn.addressedPoi ? `
               <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1 shadow-2xs" title="Explicitly incorporates moderator intervention">
@@ -1102,9 +1525,16 @@ class DebateCoApp {
         <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400 font-sans">
           <span class="flex items-center gap-1.5 text-slate-500 font-medium">
             <span class="material-symbols-outlined text-[15px] ${isPro ? 'text-blue-600' : 'text-emerald-600'}">insights</span>
-            <span>${turn.scoreNote}</span>
+            <span>${escapeHtml(turn.scoreNote)}</span>
           </span>
-          <span class="hidden sm:inline text-slate-400 font-medium">Turn ${this.recordedTurns.length} of ${this.totalRounds * 2}</span>
+          <span class="hidden sm:flex items-center gap-2 text-slate-400 font-medium">
+            ${turn.metrics ? `
+              <span title="Share of the evidence target met" class="px-1.5 py-0.5 rounded bg-slate-100">Evidence ${Math.round(turn.metrics.evidence * 100)}%</span>
+              <span title="Overlap with the opponent's last argument" class="px-1.5 py-0.5 rounded bg-slate-100">Clash ${turn.metrics.clash == null ? 'n/a' : `${Math.round(turn.metrics.clash * 100)}%`}</span>
+              <span title="Freshness versus the speaker's earlier arguments" class="px-1.5 py-0.5 rounded bg-slate-100">Novelty ${Math.round(turn.metrics.novelty * 100)}%</span>
+            ` : ''}
+            <span>Turn ${this.recordedTurns.length} of ${this.totalRounds * 2}</span>
+          </span>
         </div>
       </div>
     `;
@@ -1125,19 +1555,19 @@ class DebateCoApp {
     container.innerHTML = '';
 
     if (citations.length === 0) {
-      const totalAvailable = this.selectedTopic?.citations?.length || 0;
+      const totalAvailable = this.sessionId ? (this.selectedTopic?.citations?.length || 0) : 0;
       container.innerHTML = `
         <div class="flex flex-col items-center justify-center py-12 px-4 text-center border-2 border-dashed border-slate-200/90 rounded-2xl bg-slate-50/60 my-auto font-sans">
           <div class="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-3 shadow-2xs border border-blue-100">
             <span class="material-symbols-outlined text-[24px]">travel_explore</span>
           </div>
           <h4 class="text-sm font-bold text-slate-800 mb-1 font-sans">
-            ${totalAvailable > 0 ? `${totalAvailable} Verified Internet Sources Loaded` : 'Awaiting Evidence Citations'}
+            ${totalAvailable > 0 ? `${totalAvailable} Source${totalAvailable === 1 ? '' : 's'} Researched` : 'No External Sources'}
           </h4>
           <p class="text-xs text-slate-500 max-w-xs leading-relaxed font-sans">
             ${totalAvailable > 0 
-              ? 'Agents will actively cite and unlock these verified web references as empirical warrants are delivered across rounds.'
-              : 'Verified academic citations will dynamically appear here once Pro or Con agents reference them in their statements.'
+              ? 'Sources unlock here as the agents cite them. Each carries an honest verification badge.'
+              : 'No credible sources were found for this motion; the agents argue from reasoning alone.'
             }
           </p>
         </div>
@@ -1164,7 +1594,7 @@ class DebateCoApp {
               isPro ? 'bg-blue-50 text-blue-700 border border-blue-200/90' : 'bg-emerald-50 text-emerald-700 border border-emerald-200/90'
             }">
               <span class="w-1.5 h-1.5 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
-              <span>${c.tag} • ${c.author}</span>
+              <span>${escapeHtml(c.tag)} • ${escapeHtml(c.author)}</span>
             </span>
             ${c.firstCitedRound ? `
               <span class="text-[11px] font-sans font-semibold px-2.5 py-0.5 rounded-full ${
@@ -1176,24 +1606,21 @@ class DebateCoApp {
               </span>
             ` : ''}
           </div>
-          <a class="text-xs font-semibold font-sans text-blue-600 hover:text-blue-800 transition-colors flex items-center gap-1 ml-auto group" href="${c.url}" target="_blank" rel="noopener noreferrer">
+          <a class="text-xs font-semibold font-sans text-blue-600 hover:text-blue-800 transition-colors flex items-center gap-1 ml-auto group" href="${safeUrl(c.url)}" target="_blank" rel="noopener noreferrer">
             <span>View source</span>
             <span class="material-symbols-outlined text-[13px] group-hover:translate-x-0.5 transition-transform">open_in_new</span>
           </a>
         </div>
-        <h4 class="text-sm font-bold font-sans text-slate-900 leading-snug tracking-tight hover:text-blue-600 transition-colors cursor-pointer" onclick="window.open('${c.url}', '_blank')">${c.title}</h4>
+        <h4 class="text-sm font-bold font-sans text-slate-900 leading-snug tracking-tight hover:text-blue-600 transition-colors ">${escapeHtml(c.title)}</h4>
         <div class="text-xs text-slate-600 leading-relaxed font-sans bg-slate-50/80 border-l-2 ${isPro ? 'border-blue-400' : 'border-emerald-400'} py-2 px-3 rounded-r-lg italic">
-          “${c.quote}”
+          “${escapeHtml(c.quote)}”
         </div>
         <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs font-sans text-slate-500 font-medium">
           <span class="flex items-center gap-1.5 truncate max-w-[240px]">
             <span class="material-symbols-outlined text-[15px] text-slate-400 shrink-0">menu_book</span>
-            <span class="truncate">${c.source}</span>
+            <span class="truncate">${escapeHtml(c.source)}</span>
           </span>
-          <span class="text-[10px] font-sans font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-[12px] text-emerald-600">verified</span>
-            <span>Verified Source</span>
-          </span>
+          <span class="flex items-center gap-1 flex-wrap justify-end">${quoteBadgeHtml(c)}${verificationBadgeHtml(c)}</span>
         </div>
       `;
       container.appendChild(card);
@@ -1241,10 +1668,15 @@ class DebateCoApp {
     }
   }
 
-  handlePoiSubmit() {
+  async handlePoiSubmit() {
     const input = document.getElementById('poi-input');
     const text = input?.value.trim();
     if (!text) return;
+
+    if (text.length > 500) {
+      showToast('A Point of Information must be 500 characters or fewer.', 'warn');
+      return;
+    }
 
     input.value = '';
     this.isIntervenePaused = false;
@@ -1253,9 +1685,13 @@ class DebateCoApp {
     const chatThread = document.getElementById('chat-thread');
     if (!chatThread) return;
 
-    // Sync POI with backend if active cloud session exists
-    if (this.sessionId && !this.sessionId.startsWith('local-')) {
-      debateApi.poi(this.sessionId, text).catch(e => console.warn('Backend POI sync bypassed:', e.message));
+    // Queue the POI server-side BEFORE requesting the next speech so it is consumed by that turn.
+    if (!this.isLocalSession()) {
+      try {
+        await debateApi.poi(this.sessionId, text);
+      } catch (e) {
+        showToast(`POI could not be delivered: ${e.message}`, 'error');
+      }
     }
 
     // Detect target
@@ -1279,7 +1715,7 @@ class DebateCoApp {
             <span class="text-xs uppercase tracking-wider">Moderator Intervention • Point of Information</span>
             <span class="font-sans font-semibold text-[11px] text-amber-800 bg-amber-100/90 px-2.5 py-0.5 rounded-full border border-amber-200">${targetPill}</span>
           </div>
-          <p class="text-slate-900 leading-relaxed font-medium text-xs sm:text-sm">“${text}”</p>
+          <p class="text-slate-900 leading-relaxed font-medium text-xs sm:text-sm">“${escapeHtml(text)}”</p>
           <span class="text-[10.5px] text-amber-700 block mt-1 italic font-sans">Submitted by Moderator • Next agent response will directly address this challenge</span>
         </div>
       </div>
@@ -1299,9 +1735,7 @@ class DebateCoApp {
     aiEngine.stopSpeech();
 
     // Trigger immediate responsive turn addressing POI
-    setTimeout(() => {
-      this.nextTurn(true);
-    }, 600);
+    this.nextTurn(true);
   }
 
   /* --------------------------------------------------------------------------
@@ -1397,27 +1831,50 @@ class DebateCoApp {
     }
   }
 
-  endDebate() {
+  async endDebate() {
+    if (this.isEnded) return;
     this.clearTurnTimers();
     aiEngine.stopSpeech();
     this.isEnded = true;
     this.isPaused = true;
 
-    // Notify backend and trigger cloud adjudication
-    if (this.sessionId && !this.sessionId.startsWith('local-')) {
-      debateApi.end(this.sessionId).catch(() => {});
-      reportApi.generate(this.sessionId, aiEngine.apiKey).catch(() => {});
-    }
-
-    this.updateStatus('Session completed', 'ended');
     const pauseBtn = document.getElementById('btn-pause-play');
     if (pauseBtn) {
       pauseBtn.disabled = true;
       pauseBtn.classList.add('opacity-50', 'cursor-not-allowed');
     }
 
-    // Open Summary Modal or jump directly to report
+    this.updateStatus('Adjudicating debate...', 'running');
+    if (!this.isLocalSession() && this.recordedTurns.length === 0) {
+      debateApi.end(this.sessionId).catch(() => {});
+    }
+    await this.finalizeReport();
+
+    this.updateStatus('Session completed', 'ended');
     this.openReportSummaryModal();
+  }
+
+  /** Cloud adjudication when available (persisted); otherwise the same pipeline in the browser. */
+  async finalizeReport() {
+    const resolution = this.selectedTopic.resolution;
+    const citations = this.selectedTopic.citations || [];
+
+    if (this.demoMode && this.selectedTopic.adjudication) {
+      this.adjudication = { ...this.selectedTopic.adjudication, method: 'scripted' };
+      return;
+    }
+
+    if (!this.isLocalSession() && this.recordedTurns.length > 0) {
+      try {
+        const res = await reportApi.generate(this.sessionId, aiEngine.getApiKey());
+        this.adjudication = res.report;
+        return;
+      } catch (err) {
+        console.warn('Cloud adjudication failed, computing locally:', err.message);
+        showToast('Cloud adjudication failed — computed locally instead.', 'warn');
+      }
+    }
+    this.adjudication = await aiEngine.adjudicate({ resolution, turns: this.recordedTurns, citations });
   }
 
   updateStatus(label, state) {
@@ -1448,23 +1905,13 @@ class DebateCoApp {
         bannerStatus.textContent = `Completed (${totalRounds} Rounds • All Speeches Finalized)`;
       } else {
         const nextSpeaker = currentTurn % 2 === 0 ? 'Agent Pro' : 'Agent Con';
-        bannerStatus.textContent = `Round ${round} of ${totalRounds} • Speech ${currentTurn + 1} of ${totalTurns} (${nextSpeaker})`;
+        bannerStatus.textContent = `Round ${Math.floor(currentTurn / 2) + 1} of ${totalRounds} • Speech ${currentTurn + 1} of ${totalTurns} (${nextSpeaker})`;
       }
     }
   }
 
-  updateTelemetry({ logos, refutation, citations }) {
-    const logosEl = document.getElementById('telemetry-logos');
-    const refEl = document.getElementById('telemetry-refutation');
-    const citEl = document.getElementById('telemetry-citations');
-
-    if (logosEl) logosEl.textContent = `${logos}`;
-    if (refEl) refEl.textContent = `${refutation}`;
-    if (citEl) citEl.textContent = `${citations}`;
-  }
-
   /* --------------------------------------------------------------------------
-     Report Summary Modal & Full Adjudication Dossier
+     Report Summary Modal & Full Adjudication Report
      -------------------------------------------------------------------------- */
   openReportSummaryModal() {
     const modal = document.getElementById('modal-report-summary');
@@ -1473,9 +1920,9 @@ class DebateCoApp {
       modal.classList.add('flex');
       const turnsCount = document.getElementById('summary-turns-count');
       const citesCount = document.getElementById('summary-citations-count');
-      if (turnsCount) turnsCount.textContent = `${this.recordedTurns.length} Speeches (${this.totalRounds} Discourse Rounds)`;
+      if (turnsCount) turnsCount.textContent = `${this.recordedTurns.length} Speeches (${this.totalRounds} Rounds)`;
       const citedCount = this.citedReferences ? this.citedReferences.size : 0;
-      if (citesCount) citesCount.textContent = `${citedCount} Verified Sources Cited`;
+      if (citesCount) citesCount.textContent = `${citedCount} Source${citedCount === 1 ? '' : 's'} Cited`;
     }
   }
 
@@ -1489,21 +1936,25 @@ class DebateCoApp {
 
   openReportView() {
     this.closeReportSummaryModal();
+    if (!this.adjudication) this.adjudication = aiEngine.heuristicAdjudication(this.recordedTurns, this.selectedTopic.resolution);
     this.renderFullAdjudicationReport();
+    if (this.adjudication.method === 'heuristic') {
+      showToast('No AI judge was available, so this verdict is computed from measured metrics only.', 'info');
+    }
     this.switchView('view-report');
   }
 
   renderFullAdjudicationReport() {
     const topic = this.selectedTopic;
-    const adj = topic.adjudication || this.computeDynamicAdjudication();
+    const adj = this.adjudication;
 
     // Fill Header & Meta
     const reportTopic = document.getElementById('report-meta-topic');
     if (reportTopic) reportTopic.textContent = topic.resolution;
     const reportDate = document.getElementById('report-meta-date');
-    if (reportDate) reportDate.textContent = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    if (reportDate) reportDate.textContent = (this.reportDate ? new Date(this.reportDate) : new Date()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const reportRounds = document.getElementById('report-meta-rounds');
-    if (reportRounds) reportRounds.textContent = `${this.recordedTurns.length || this.totalRounds} Complete Rounds`;
+    if (reportRounds) reportRounds.textContent = `${Math.ceil(this.recordedTurns.length / 2)} Round${this.recordedTurns.length > 2 ? 's' : ''} • ${this.recordedTurns.length} Speeches`;
 
     // Scores
     const proScoreEl = document.getElementById('report-pro-score');
@@ -1523,12 +1974,12 @@ class DebateCoApp {
       rubricContainer.innerHTML = adj.rubrics.map(r => `
         <div class="px-4 py-3 flex items-center justify-between hover:bg-slate-50/50 transition-colors">
           <div>
-            <p class="font-semibold text-slate-800">${r.name}</p>
-            <p class="text-xs text-slate-500">${r.desc}</p>
+            <p class="font-semibold text-slate-800">${escapeHtml(r.name)}</p>
+            <p class="text-xs text-slate-500">${escapeHtml(r.desc)}</p>
           </div>
           <div class="flex items-center gap-8 font-medium">
-            <span class="w-16 text-right text-slate-900 font-semibold">${r.pro} / 10</span>
-            <span class="w-16 text-right text-slate-900 font-semibold">${r.con} / 10</span>
+            <span class="w-16 text-right text-slate-900 font-semibold">${Number(r.pro)} / 10</span>
+            <span class="w-16 text-right text-slate-900 font-semibold">${Number(r.con)} / 10</span>
           </div>
         </div>
       `).join('');
@@ -1540,8 +1991,8 @@ class DebateCoApp {
     const proSentLabel = document.getElementById('sentiment-pro-label');
     const conSentLabel = document.getElementById('sentiment-con-label');
 
-    if (proSentBar) proSentBar.style.width = `${adj.sentiment.proPercentage}%`;
-    if (conSentBar) conSentBar.style.width = `${adj.sentiment.conPercentage}%`;
+    if (proSentBar) proSentBar.style.width = `${Math.min(100, Math.max(0, Number(adj.sentiment.proPercentage) || 0))}%`;
+    if (conSentBar) conSentBar.style.width = `${Math.min(100, Math.max(0, Number(adj.sentiment.conPercentage) || 0))}%`;
     if (proSentLabel) proSentLabel.textContent = adj.sentiment.proLabel;
     if (conSentLabel) conSentLabel.textContent = adj.sentiment.conLabel;
 
@@ -1551,7 +2002,7 @@ class DebateCoApp {
       clashesList.innerHTML = adj.keyPoints.map(kp => `
         <li class="flex items-start gap-2">
           <span class="w-1.5 h-1.5 rounded-full ${kp.color === 'pro' ? 'bg-blue-600' : kp.color === 'con' ? 'bg-emerald-600' : 'bg-slate-600'} mt-2 shrink-0"></span>
-          <span><strong>${kp.title}:</strong> ${kp.text}</span>
+          <span><strong>${escapeHtml(kp.title)}:</strong> ${escapeHtml(kp.text)}</span>
         </li>
       `).join('');
     }
@@ -1559,7 +2010,7 @@ class DebateCoApp {
     // Transcript Turns
     const transcriptContainer = document.getElementById('report-transcript-container');
     if (transcriptContainer) {
-      const turnsToRender = this.recordedTurns.length > 0 ? this.recordedTurns : (topic.turns || []);
+      const turnsToRender = this.recordedTurns;
       transcriptContainer.innerHTML = turnsToRender.map(t => {
         const isPro = t.stance === 'pro';
         return `
@@ -1567,22 +2018,26 @@ class DebateCoApp {
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2.5">
                 <span class="w-2.5 h-2.5 rounded-full ${isPro ? 'bg-blue-600' : 'bg-emerald-600'}"></span>
-                <span class="text-sm font-bold text-slate-900">${t.speaker}</span>
-                <span class="text-xs text-slate-400 font-medium">Round ${t.round} • ${t.stage}</span>
+                <span class="text-sm font-bold text-slate-900">${escapeHtml(t.speaker)}</span>
+                <span class="text-xs text-slate-400 font-medium">Round ${Number(t.round)} • ${escapeHtml(t.stage)}</span>
               </div>
-              <span class="text-xs font-semibold ${isPro ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200'} px-2.5 py-1 rounded-full border">Score: ${t.score} / 10</span>
+              <span class="text-xs font-semibold ${isPro ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200'} px-2.5 py-1 rounded-full border">Quality: ${Number(t.score).toFixed(1)} / 10</span>
             </div>
             <p class="text-sm text-slate-800 leading-relaxed font-normal">
-              "${t.paragraphs.join(' ')}"
+              "${escapeHtml(t.paragraphs.join(' '))}"
             </p>
             <div class="text-xs text-slate-500 font-medium pt-1 flex items-center gap-1.5">
               <span class="material-symbols-outlined text-[16px] text-slate-400">insights</span>
-              <span>Score: ${t.score} / 10 • ${t.scoreNote}</span>
+              <span>${escapeHtml(t.scoreNote)}</span>
             </div>
           </div>
         `;
       }).join('');
     }
+
+    // Argument flow
+    const flowContainer = document.getElementById('report-flow-container');
+    if (flowContainer) flowContainer.innerHTML = this.flowHtml(this.recordedTurns, this.totalRounds);
 
     // Verified Evidence Docket
     const referencesContainer = document.getElementById('report-references-container');
@@ -1591,75 +2046,31 @@ class DebateCoApp {
         ? Array.from(this.citedReferences.values())
         : (this.selectedTopic.citations || []);
       if (citedList.length === 0) {
-        referencesContainer.innerHTML = `<p class="text-xs text-slate-500 italic p-4 text-center">No formal verified external citations recorded for this session.</p>`;
+        referencesContainer.innerHTML = `<p class="text-xs text-slate-500 italic p-4 text-center">No external citations were used in this session.</p>`;
       } else {
         referencesContainer.innerHTML = citedList.map(c => `
           <div class="p-4 rounded-xl border border-slate-200 bg-white flex flex-col gap-2 font-sans border-l-4 ${c.stance === 'pro' ? 'border-l-blue-600' : 'border-l-emerald-600'}">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <span class="text-xs font-bold ${c.stance === 'pro' ? 'text-blue-700 bg-blue-50 border border-blue-200' : 'text-emerald-700 bg-emerald-50 border border-emerald-200'} px-2.5 py-0.5 rounded-md shadow-2xs">
-                ${c.tag} • ${c.author} (${c.stance === 'pro' ? 'Affirmative Warrant' : 'Negative Warrant'})
+                ${escapeHtml(c.tag)} • ${escapeHtml(c.author)} (${c.stance === 'pro' ? 'Affirmative Warrant' : 'Negative Warrant'})
               </span>
-              <a href="${c.url}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 group">
+              <a href="${safeUrl(c.url)}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 group">
                 <span>View Source Publication</span>
                 <span class="material-symbols-outlined text-[13px] group-hover:translate-x-0.5 transition-transform">open_in_new</span>
               </a>
             </div>
-            <h5 class="text-sm font-bold text-slate-900 leading-snug cursor-pointer hover:text-blue-600" onclick="window.open('${c.url}', '_blank')">${c.title}</h5>
+            <h5 class="text-sm font-bold text-slate-900 leading-snug">${escapeHtml(c.title)}</h5>
             <div class="text-xs text-slate-600 italic bg-slate-50/80 p-2.5 rounded-r border-l-2 ${c.stance === 'pro' ? 'border-blue-400' : 'border-emerald-400'}">
-              “${c.quote}”
+              “${escapeHtml(c.quote)}”
             </div>
             <div class="flex items-center justify-between text-xs text-slate-400 pt-1 border-t border-slate-100 font-medium">
-              <span class="truncate">Source: ${c.source}</span>
-              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-100 px-2 py-0.5 rounded">Verified Empirical Evidence</span>
+              <span class="truncate">Source: ${escapeHtml(c.source)}</span>
+              <span class="flex items-center gap-1 flex-wrap justify-end">${quoteBadgeHtml(c)}${verificationBadgeHtml(c)}</span>
             </div>
           </div>
         `).join('');
       }
     }
-  }
-
-  computeDynamicAdjudication() {
-    let proTotal = 0, conTotal = 0, proCount = 0, conCount = 0;
-    this.recordedTurns.forEach(t => {
-      if (t.stance === 'pro') {
-        proTotal += t.score;
-        proCount++;
-      } else {
-        conTotal += t.score;
-        conCount++;
-      }
-    });
-
-    const proAvg = proCount > 0 ? proTotal / proCount : 8.8;
-    const conAvg = conCount > 0 ? conTotal / conCount : 8.5;
-    const proScore = Math.round(proAvg * 10);
-    const conScore = Math.round(conAvg * 10);
-    const proWins = proScore >= conScore;
-
-    return {
-      proScore,
-      conScore,
-      verdict: proWins ? `Resolution Affirmed (Score: ${proScore} to ${conScore})` : `Resolution Defeated (Score: ${proScore} to ${conScore})`,
-      summary: `Across ${this.recordedTurns.length} dialectic turns on "${this.selectedTopic.resolution}", Agent Pro defended affirmative warrants highlighting ethical and systemic benefits, while Agent Con mounted a rigorous challenge on trade-offs, feasibility, and unintended externalities.`,
-      finalConclusion: `Verdict: ${proWins ? 'Resolution Affirmed' : 'Resolution Defeated'} (${proScore} to ${conScore}). The adjudicative panel determined that ${proWins ? 'Agent Pro established superior systemic resilience and principled warrants' : 'Agent Con exposed critical structural gaps and unhedged downsides in the affirmative position'}.`,
-      rubrics: [
-        { name: 'Logical Coherence', desc: 'Syllogistic continuity and absence of internal contradiction', pro: Number(proAvg.toFixed(1)), con: Number(conAvg.toFixed(1)) },
-        { name: 'Empirical Evidence', desc: 'Utilization of verified evidence and reasoned causal warrants', pro: Number((proAvg - 0.2).toFixed(1)), con: Number((conAvg - 0.3).toFixed(1)) },
-        { name: 'Rebuttal Quality', desc: 'Direct engagement with opposition premises and clash', pro: Number((proAvg - 0.1).toFixed(1)), con: Number((conAvg + 0.1).toFixed(1)) },
-        { name: 'Fallacy Avoidance', desc: 'Epistemic hygiene and dialectic precision', pro: 9.2, con: 9.0 }
-      ],
-      sentiment: {
-        proPercentage: 78,
-        proLabel: 'Empirically Confident & Constructive',
-        conPercentage: 74,
-        conLabel: 'High Critical Scrutiny & Analytical'
-      },
-      keyPoints: [
-        { title: 'Core Motion Clash', color: 'pro', text: `Ethical, systemic, and practical merits of affirming "${this.selectedTopic.resolution}".` },
-        { title: 'Contested Bounds', color: 'con', text: 'Operational trade-offs, unintended feedback loops, and feasibility constraints.' },
-        { title: 'Deciding Vector', color: 'neutral', text: `${proWins ? 'Affirmative' : 'Negative'} established stronger causal continuity and strategic impact weighing across rounds.` }
-      ]
-    };
   }
 
   exportPdf() {
@@ -1678,7 +2089,7 @@ class DebateCoApp {
     }
 
     const topic = this.selectedTopic;
-    const adj = topic.adjudication || this.computeDynamicAdjudication();
+    const adj = this.adjudication || aiEngine.heuristicAdjudication(this.recordedTurns, topic.resolution);
     const md = `
 # DEBATECO Adjudication & Debate Report
 **Motion:** ${topic.resolution}
@@ -1695,10 +2106,13 @@ ${adj.summary}
 ## Final Conclusion
 ${adj.finalConclusion}
 
+## Evidence Docket
+${(topic.citations || []).length ? topic.citations.map(c => `- **${c.tag}** ${c.title} — ${c.author}, ${c.source} _(${c.verification || 'unverified'})_ ${c.url ? `<${c.url}>` : ''}`).join('\n') : '_No external evidence was used._'}
+
 ## Debate Transcript
-${(this.recordedTurns.length > 0 ? this.recordedTurns : topic.turns).map(t => `
+${this.recordedTurns.map(t => `
 ### Round ${t.round}: ${t.speaker} (${t.role}) - ${t.stage}
-*Score:* ${t.score} / 10 (${t.scoreNote})
+*Quality index:* ${t.score} / 10 (${t.scoreNote})
 ${t.paragraphs.join('\n\n')}
 `).join('\n---\n')}
 
@@ -1710,12 +2124,16 @@ ${t.paragraphs.join('\n\n')}
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `DEBATECO-Report-${topic.id}.md`;
+    a.download = `DEBATECO-Report-${String(topic.id).replace(/[^a-z0-9-]/gi, '')}.md`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   resetAndOpenConfig() {
+    if (this.publicMode) {
+      window.location.href = '/';
+      return;
+    }
     this.switchView('view-arena');
     this.openConfigModal();
   }

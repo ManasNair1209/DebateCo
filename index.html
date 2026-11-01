@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DebateCo - Autonomous Dialectic AI Platform</title>
   <meta name="description" content="DebateCo is an autonomous multi-agent intelligence platform for structured dialectic debate, rigorous evidence adjudication, and comprehensive scoring.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="DebateCo — Autonomous AI Dialectic Arena">
+  <meta property="og:description" content="Two AI agents debate any motion with live-researched, verifiable evidence — then an adjudicator scores the clash.">
+  <meta property="og:image" content="/logo.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#0150d4">
 
   <!-- Favicon / Logo -->
   <link rel="icon" type="image/png" href="/logo-icon.png">
@@ -17,45 +23,6 @@
   
   <!-- Material Symbols Outlined -->
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
-
-  <!-- Tailwind CDN for high-fidelity Stitch compatibility -->
-  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  <script>
-    tailwind.config = {
-      darkMode: "class",
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
-            mono: ['"JetBrains Mono"', 'monospace'],
-            heading: ['"Plus Jakarta Sans"', 'sans-serif'],
-            brand: ['"DynaPuff"', 'cursive', 'sans-serif']
-          },
-          colors: {
-            brand: '#0150d4',
-            primary: {
-              DEFAULT: '#0150d4',
-              hover: '#0141b0',
-              light: '#eff6ff',
-              border: '#bfdbfe'
-            },
-            agentPro: {
-              DEFAULT: '#0150d4',
-              light: '#eff6ff',
-              border: '#bfdbfe',
-              hover: '#0043b3'
-            },
-            agentCon: {
-              DEFAULT: '#059669',
-              light: '#ecfdf5',
-              border: '#a7f3d0',
-              hover: '#047857'
-            }
-          }
-        }
-      }
-    };
-  </script>
 
   <link rel="stylesheet" href="/src/styles.css">
 </head>
@@ -70,9 +37,22 @@
       <img src="/logo-icon.png" alt="DebateCo Logo" class="w-9 h-9 object-contain drop-shadow-xs transition-transform hover:scale-105" />
       <div class="flex items-center gap-2">
         <span class="text-xl font-bold tracking-wider text-[#0150d4] font-brand uppercase leading-none">DEBATECO</span>
-        <span class="hidden sm:inline-flex px-2.5 py-0.5 rounded-full text-xs font-sans font-semibold bg-blue-50 text-blue-700 border border-blue-200">v1.0 Arena</span>
+        <span class="hidden sm:inline-flex px-2.5 py-0.5 rounded-full text-xs font-sans font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">v2.0 Arena</span>
       </div>
     </div>
+
+    <!-- Primary navigation -->
+    <nav id="header-nav" aria-label="Primary" class="hidden sm:flex items-center gap-1 ml-auto mr-2 font-sans text-xs font-semibold whitespace-nowrap">
+      <button id="btn-header-config" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 transition-colors">
+        <span class="material-symbols-outlined text-[17px]">add_circle</span><span>New debate</span>
+      </button>
+      <button type="button" data-nav-target="history" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 transition-colors">
+        <span class="material-symbols-outlined text-[17px]">history</span><span>History</span>
+      </button>
+      <button type="button" data-nav-target="scorecard" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 transition-colors">
+        <span class="material-symbols-outlined text-[17px]">assignment</span><span>Report</span>
+      </button>
+    </nav>
 
     <!-- User Account Profile -->
     <div id="header-user-container" class="flex items-center gap-2.5 pl-2">
@@ -249,7 +229,7 @@
         </div>
 
         <!-- Turn Thread (Conversation Messenger Style with Smooth Scrolling) -->
-        <div id="chat-thread" class="flex-1 flex flex-col gap-4 overflow-y-auto pr-2 py-3" style="scroll-behavior: smooth;">
+        <div id="chat-thread" role="log" aria-live="polite" aria-label="Debate transcript" tabindex="0" class="flex-1 flex flex-col gap-4 overflow-y-auto pr-2 py-3" style="scroll-behavior: smooth;">
           <!-- Turns dynamically populated via app.js -->
         </div>
 
@@ -277,16 +257,23 @@
                 <span class="material-symbols-outlined text-[18px]">fact_check</span>
               </span>
               <div>
-                <h3 class="text-sm font-bold text-slate-800 tracking-tight font-sans">Verified Evidence &amp; Citations</h3>
+                <h3 class="text-sm font-bold text-slate-800 tracking-tight font-sans">Evidence &amp; Citations</h3>
                 <p class="text-[11px] text-slate-400 font-sans">Authoritative research cited by agents during debate</p>
               </div>
             </div>
             <span id="references-count-badge" class="text-xs font-bold text-emerald-700 font-sans bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shadow-2xs">0 Cited</span>
           </div>
 
-          <div id="references-list" class="flex-1 overflow-y-auto pr-1 flex flex-col gap-3 min-h-0" style="scroll-behavior: smooth;">
+          <!-- Evidence / Flow tabs -->
+          <div role="tablist" aria-label="Arena side panel" class="flex gap-1 p-1 rounded-xl bg-slate-100 shrink-0 font-sans text-xs font-semibold">
+            <button id="tab-evidence" role="tab" aria-selected="true" aria-controls="references-list" type="button" class="flex-1 px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-2xs transition-all">Evidence</button>
+            <button id="tab-flow" role="tab" aria-selected="false" aria-controls="flow-panel" type="button" class="flex-1 px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition-all">Argument Flow</button>
+          </div>
+
+          <div id="references-list" role="tabpanel" aria-labelledby="tab-evidence" class="flex-1 overflow-y-auto pr-1 flex flex-col gap-3 min-h-0" style="scroll-behavior: smooth;">
             <!-- Rendered by app.js: Starts empty, populates only after agent references -->
           </div>
+          <div id="flow-panel" role="tabpanel" aria-labelledby="tab-flow" class="hidden flex-1 overflow-y-auto pr-1 flex-col gap-3 min-h-0"></div>
         </div>
 
       </section>
@@ -298,8 +285,8 @@
   <!-- ========================================================================
        MODAL 1: SESSION CONFIGURATION MODAL (SCREEN 2)
        ======================================================================== -->
-  <div id="modal-config" class="fixed inset-0 z-50 hidden items-center justify-center px-4 py-6 overflow-y-auto bg-slate-900/40 backdrop-blur-md">
-    <div class="w-full max-w-2xl bg-white rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-6 my-auto relative border border-slate-200 animate-in fade-in zoom-in-95 duration-200" role="dialog">
+  <div id="modal-config" aria-hidden="true" class="fixed inset-0 z-50 hidden items-center justify-center px-4 py-6 overflow-y-auto bg-slate-900/40 backdrop-blur-md">
+    <div class="w-full max-w-2xl bg-white rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-6 my-auto relative border border-slate-200 animate-in fade-in zoom-in-95 duration-200" role="dialog" aria-modal="true" aria-label="Debate configuration">
       <!-- Modal Header -->
       <div class="flex items-start justify-between gap-4">
         <div class="flex items-center gap-3">
@@ -368,10 +355,10 @@
         </div>
 
 
-        <!-- 3. Discourse Length & Rounds -->
+        <!-- 3. Length & Rounds -->
         <div class="bg-slate-50 border border-slate-200/80 p-4 rounded-xl flex items-center justify-between flex-wrap gap-4">
           <div>
-            <label class="text-sm font-bold text-slate-900 block">3. Discourse Length & Rounds</label>
+            <label class="text-sm font-bold text-slate-900 block">3. Length & Rounds</label>
             <span class="text-xs text-slate-500">1 Round = 1 set of conversation. (Min rounds 2 , max 6)</span>
           </div>
 
@@ -406,8 +393,8 @@
   <!-- ========================================================================
        MODAL 2: DEBATE SUMMARY REPORT MODAL (SCREEN 3 POPUP)
        ======================================================================== -->
-  <div id="modal-report-summary" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl flex flex-col gap-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+  <div id="modal-report-summary" aria-hidden="true" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-label="Session summary" class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl flex flex-col gap-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2.5">
           <img src="/logo-icon.png" alt="DebateCo Logo" class="w-7 h-7 object-contain" />
@@ -432,7 +419,7 @@
           <span id="summary-turns-count" class="font-bold text-slate-900">6 Rounds</span>
         </div>
         <div class="flex justify-between">
-          <span>Verified Citations Cited:</span>
+          <span>Sources Cited:</span>
           <span id="summary-citations-count" class="font-bold text-slate-900">6 Papers</span>
         </div>
         <div class="flex justify-between">
@@ -446,7 +433,7 @@
         </button>
         <button type="button" onclick="window.debateCoApp.openReportView()" class="px-5 py-2 rounded-xl text-xs sm:text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm">
           <span class="material-symbols-outlined text-[18px]">assignment</span>
-          <span>View Full Dossier</span>
+          <span>View Full Report</span>
         </button>
       </div>
     </div>
@@ -455,7 +442,7 @@
   <!-- ========================================================================
        MODAL 3: DEBATE HISTORY & ARCHIVE MODAL
        ======================================================================== -->
-  <div id="modal-history" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md hidden items-center justify-center p-4">
+  <div id="modal-history" aria-hidden="true" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Debate history">
     <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl flex flex-col gap-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-200 max-h-[85vh]">
       <!-- Header -->
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -504,6 +491,10 @@
        VIEW 3: SCORED PDF REPORT & ADJUDICATION DOSSIER (SCREEN 4)
        ======================================================================== -->
   <main id="view-report" class="app-view hidden w-full pt-20 pb-16 px-4 sm:px-6 flex-1 min-h-screen">
+    <div id="public-banner" class="hidden max-w-5xl mx-auto mb-4 items-center justify-between gap-3 px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs sm:text-sm font-sans font-semibold no-print">
+      <span class="flex items-center gap-2"><span class="material-symbols-outlined text-[18px]">visibility</span>Shared replay · read-only</span>
+      <a href="/" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Start your own debate</a>
+    </div>
     <div class="max-w-4xl mx-auto flex flex-col gap-6">
       
       <!-- Top Action Bar (No Print) -->
@@ -525,6 +516,14 @@
           <button id="btnExportMarkdown" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors">
             <span class="material-symbols-outlined text-[16px]">code</span>
             <span>Markdown</span>
+          </button>
+ <button id="btnShare" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors">
+            <span class="material-symbols-outlined text-[16px]">link</span>
+            <span id="btnShareLabel">Share</span>
+          </button>
+          <button id="btnUnshare" type="button" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-semibold transition-colors" title="Revoke the public link">
+            <span class="material-symbols-outlined text-[16px]">link_off</span>
+            <span>Stop sharing</span>
           </button>
           <button id="btnExportPdf" type="button" class="flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold transition-all shadow-xs">
             <span class="material-symbols-outlined text-[18px]">print</span>
@@ -708,17 +707,28 @@
                 <span class="material-symbols-outlined text-[18px]">fact_check</span>
               </span>
               <div>
-                <h3 class="text-lg font-bold text-slate-900">Verified Evidence &amp; References Docket</h3>
+                <h3 class="text-lg font-bold text-slate-900">Evidence &amp; References Docket</h3>
                 <p class="text-xs text-slate-500">Authoritative academic papers, think-tank findings, and empirical studies cited by agents</p>
               </div>
             </div>
             <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shadow-2xs">
-              Live Web Grounded
+              Provenance Labelled
             </span>
           </div>
           <div id="report-references-container" class="flex flex-col gap-3">
             <!-- Rendered via app.js -->
           </div>
+        </section>
+
+        <!-- Argument Flow -->
+        <section class="flex flex-col gap-4 break-inside-avoid">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">Argument Flow</h3>
+              <p class="text-xs text-slate-500">Which claims were answered, which were dropped, and how the quality gap moved</p>
+            </div>
+          </div>
+          <div id="report-flow-container" class="flex flex-col gap-3"></div>
         </section>
 
         <!-- Chronological Transcript Dump -->

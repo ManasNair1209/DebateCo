@@ -6,6 +6,10 @@
 @import url('https://fonts.googleapis.com/css2?family=DynaPuff:wght@600;700;800&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
 
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 :root {
   --primary: #0150d4;
   --primary-hover: #0141b0;
@@ -221,4 +225,29 @@ body {
     font-size: 8pt;
     color: #666;
   }
+}
+
+
+/* Respect users who ask for less motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid #0150d4;
+  outline-offset: 2px;
+}
+
+/* Live speech draft cursor */
+.draft-caret::after {
+  content: '▍';
+  margin-left: 2px;
+  color: #0150d4;
+  animation: subtle-pulse 1s ease-in-out infinite;
 }
