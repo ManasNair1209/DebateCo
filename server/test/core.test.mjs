@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGeminiClient, generateTurn, researchEvidence, adjudicate, validateKey,
-  parseReferences, normalizeTurn, normalizeAdjudication, buildFallbackAdjudication,
+  extractGroundedCandidates, selectCandidates, htmlToTitle, htmlSiteName, normalizeTurn, normalizeAdjudication, buildFallbackAdjudication,
   synthesizeOfflineTurn, extractJson, computeTurnMetrics, buildTurnPrompt, GeminiError, scoreFromMetrics,
   extractPartialParagraphs, checkQuoteAgainstText, htmlToText, computeFlow,
 } from '../src/ai/core.mjs';
@@ -148,46 +148,102 @@ test('metrics are deterministic and reward clash and penalise repetition', () =>
   assert.deepEqual(computeTurnMetrics({ paragraphs: ['same'], speakerRole: 'pro', history: [], citedCount: 0 }), computeTurnMetrics({ paragraphs: ['same'], speakerRole: 'pro', history: [], citedCount: 0 }));
 });
 
-test('parseReferences marks only search-grounded domains as verified and drops junk', () => {
-  const text = `
-[REFERENCE]
-STANCE: pro
-TITLE: Early findings from a large cash transfer study
-AUTHOR: Jane Doe
-YEAR: 2023
-SOURCE: NBER
-QUOTE: Recipients maintained labor participation over two years.
-URL: https://www.nber.org/papers/w12345
-[/REFERENCE]
-[REFERENCE]
-STANCE: con
-TITLE: A real sounding but unretrieved paper title
-AUTHOR: John Roe
-YEAR: 2020
-SOURCE: Some Journal
-QUOTE: Fiscal costs exceeded projections substantially in all cases.
-URL: https://example.com/fake
-[/REFERENCE]
-[REFERENCE]
-STANCE: pro
-TITLE: Empirical study
-QUOTE: short
-[/REFERENCE]`;
-  const refs = parseReferences(text, [{ web: { title: 'nber.org', uri: 'https://vertexaisearch.cloud.google.com/x' } }]);
-  assert.equal(refs.length, 2);
-  assert.equal(refs[0].verification, 'grounded');
-  assert.equal(refs[0].verified, true);
-  assert.equal(refs[1].verification, 'unverified');
-  assert.equal(refs[1].verified, false);
-  assert.match(refs[1].url, /scholar\.google\.com/);
-  assert.equal(refs[1].stance, 'con');
+/** A grounded answer: two sections, bullets attributed to retrieved pages. */
+function groundedAnswer() {
+  const bullets = {
+    p1: 'Cohort data show vegetarians reach recommended protein intake with planned meals.',
+    p2: 'Dietitian associations state that well-planned vegetarian diets are nutritionally adequate.',
+    c1: 'Vitamin B12 deficiency is common among vegetarians who do not supplement.',
+    c2: 'Iron from plant sources is absorbed less efficiently than iron from meat.',
+  };
+  const text = `AFFIRMATIVE EVIDENCE\n- ${bullets.p1}\n- ${bullets.p2}\nNEGATIVE EVIDENCE\n- ${bullets.c1}\n- ${bullets.c2}\n`;
+  const groundingChunks = ['a.org', 'b.org', 'c.org', 'd.org'].map((t, i) => ({ web: { uri: `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${i}`, title: t } }));
+  const groundingSupports = Object.values(bullets).map((seg, i) => ({ segment: { text: seg, startIndex: 0, endIndex: 1 }, groundingChunkIndices: [i] }));
+  return { text, groundingChunks, groundingSupports };
+}
+const groundedResponse = () => {
+  const g = groundedAnswer();
+  return { body: { candidates: [{ content: { parts: [{ text: g.text }] }, finishReason: 'STOP', groundingMetadata: { groundingChunks: g.groundingChunks, groundingSupports: g.groundingSupports } }] } };
+};
+
+test('grounded candidates take stance from the section heading and keep only retrieved pages', () => {
+  const c = extractGroundedCandidates(groundedAnswer());
+  assert.equal(c.length, 4);
+  assert.deepEqual(c.map((x) => x.stance), ['pro', 'pro', 'con', 'con']);
+  assert.ok(c.every((x) => x.uri.startsWith('https://vertexaisearch.cloud.google.com/grounding-api-redirect/')));
+  assert.equal(c[0].domain, 'a.org');
+
+  // short fragments / headings and supports without a chunk are ignored
+  const junk = extractGroundedCandidates({
+    text: 'AFFIRMATIVE EVIDENCE short',
+    groundingChunks: [{ web: { uri: 'https://x.test/1', title: 'x.test' } }],
+    groundingSupports: [{ segment: { text: 'AFFIRMATIVE EVIDENCE' }, groundingChunkIndices: [0] }, { segment: { text: 'tiny' }, groundingChunkIndices: [0] }, { segment: { text: 'A sufficiently long sentence about something real.' }, groundingChunkIndices: [9] }],
+  });
+  assert.deepEqual(junk, []);
 });
 
-test('researchEvidence enables google search grounding and returns [] when nothing parses', async () => {
-  const f = fakeFetch([textResponse('I could not find anything.')]);
+test('candidates without headings are split between sides instead of all being pro', () => {
+  const g = groundedAnswer();
+  const c = extractGroundedCandidates({ ...g, text: g.text.replace(/AFFIRMATIVE EVIDENCE|NEGATIVE EVIDENCE/g, '') });
+  assert.deepEqual(c.map((x) => x.stance).sort(), ['con', 'con', 'pro', 'pro']);
+});
+
+test('selection is balanced and limits one site to two sources', () => {
+  const mk = (i, stance, domain) => ({ uri: `u${i}`, domain, segment: 'x'.repeat(40 + i), stance, at: i });
+  const picked = selectCandidates([mk(1, 'pro', 's'), mk(2, 'pro', 's'), mk(3, 'pro', 's'), mk(4, 'pro', 't'), mk(5, 'con', 'u')], { perSide: 4, perDomain: 2 });
+  assert.equal(picked.filter((c) => c.domain === 's').length, 2);
+  assert.equal(picked.length, 4);
+});
+
+test('page metadata helpers extract title and site name', () => {
+  const html = '<html><head><title> Vegetarian diets &amp; health | Example </title><meta property="og:site_name" content="Example Health"></head></html>';
+  assert.equal(htmlToTitle(html), 'Vegetarian diets & health | Example');
+  assert.equal(htmlSiteName(html), 'Example Health');
+});
+
+test('researchEvidence builds citations only from retrieved pages and drops dead ones', async () => {
+  const f = fakeFetch([groundedResponse()]);
+  const seen = [];
+  const refs = await researchEvidence({
+    client: client(f), resolution: 'Does vegetarianism meet dietary needs', models: ['m1'],
+    enrich: async (c) => {
+      seen.push(c.uri);
+      if (c.domain === 'b.org') return { dead: true };
+      if (c.domain === 'c.org') return null; // verification unavailable: still a real retrieved page
+      return { title: `Title of ${c.domain}`, siteName: `Site ${c.domain}`, finalUrl: `https://${c.domain}/page`, quoteCheck: { status: 'confirmed', coverage: 1, numbersMissing: [] } };
+    },
+  });
+  assert.equal(f.calls.length, 1, 'four candidates: no broadening retry needed');
+  assert.deepEqual(f.calls[0].body.tools, [{ googleSearch: {} }]);
+  assert.deepEqual(refs.map((r) => r.id), ['ref-1', 'ref-2', 'ref-3']);
+  assert.ok(!refs.some((r) => r.source === 'b.org'), 'the 404 source is gone');
+  assert.equal(refs[0].url, 'https://a.org/page');
+  assert.equal(refs[0].title, 'Title of a.org');
+  assert.equal(refs[0].quoteCheck.status, 'confirmed');
+  const unverifiedPage = refs.find((r) => r.source === 'c.org');
+  assert.match(unverifiedPage.url, /vertexaisearch\.cloud\.google\.com/); // real redirect, never a made-up link
+  assert.equal(unverifiedPage.title, 'Source: c.org');
+  assert.ok(refs.every((r) => r.verification === 'grounded' && ['pro', 'con'].includes(r.stance)));
+});
+
+test('thin first results trigger one broader search; no evidence returns []', async () => {
+  const thin = { body: { candidates: [{ content: { parts: [{ text: 'Nothing useful.' }] } }] } };
+  const f = fakeFetch([thin, thin]);
   const refs = await researchEvidence({ client: client(f), resolution: 'Some motion', models: ['m1'] });
   assert.deepEqual(refs, []);
-  assert.deepEqual(f.calls[0].body.tools, [{ googleSearch: {} }]);
+  assert.equal(f.calls.length, 2);
+  assert.match(f.calls[0].body.contents[0].parts[0].text, /authoritative sources/);
+  assert.match(f.calls[1].body.contents[0].parts[0].text, /Search broadly/);
+});
+
+test('a failing broadening pass does not lose the first pass results', async () => {
+  const one = (() => {
+    const g = groundedAnswer();
+    return { body: { candidates: [{ content: { parts: [{ text: g.text }] }, groundingMetadata: { groundingChunks: g.groundingChunks.slice(0, 2), groundingSupports: g.groundingSupports.slice(0, 2) } }] } };
+  })();
+  const f = fakeFetch([one, { status: 400, body: { error: { message: 'bad' } } }, { status: 400, body: { error: { message: 'bad' } } }, { status: 400, body: { error: { message: 'bad' } } }]);
+  const refs = await researchEvidence({ client: client(f), resolution: 'Some motion', models: ['m1'] });
+  assert.equal(refs.length, 2);
 });
 
 test('adjudication: AI result is normalised, weighted and winner is derived consistently', async () => {

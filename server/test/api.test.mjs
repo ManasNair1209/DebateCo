@@ -24,9 +24,25 @@ let turnCounter = 0;
 const fail = { research: false, turn: false };
 
 const TOPICS = ['tariffs', 'subsidies', 'inflation', 'logistics', 'currency', 'labor', 'energy', 'taxation'];
-const geminiBody = (text, groundingChunks) => ({
-  candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP', groundingMetadata: { groundingChunks } }],
+const geminiBody = (text, groundingMetadata) => ({
+  candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP', groundingMetadata }],
 });
+
+// Grounded research: five retrieved pages. #1 is dead (404), #3 blocks bots (403), the rest load.
+const SEGMENTS = [
+  'The first study found a measurable improvement in outcomes among participants.',
+  'A second report documented large gains that no longer exist online anywhere.',
+  'Another analysis reported mixed results across the regions it examined closely.',
+  'A fourth evaluation found substantial costs that offset most of the claimed benefit.',
+  'The fifth review concluded the evidence base was thin and difficult to generalise.',
+];
+const GROUNDED = {
+  text: `AFFIRMATIVE EVIDENCE\n- ${SEGMENTS[0]}\n- ${SEGMENTS[1]}\n- ${SEGMENTS[2]}\nNEGATIVE EVIDENCE\n- ${SEGMENTS[3]}\n- ${SEGMENTS[4]}\n`,
+  meta: {
+    groundingChunks: SEGMENTS.map((_, i) => ({ web: { uri: `https://vertexaisearch.cloud.google.com/grounding-api-redirect/r${i}`, title: `pub${i}.org` } })),
+    groundingSupports: SEGMENTS.map((seg, i) => ({ segment: { text: seg }, groundingChunkIndices: [i] })),
+  },
+};
 
 // Stub only Gemini; everything else (including the app's own requests) uses real fetch.
 const realFetch = globalThis.fetch;
@@ -35,13 +51,19 @@ const realFetch = globalThis.fetch;
 require('dns').promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
 
 const FILLER = 'Background context about the policy debate and its institutions. '.repeat(12);
-const htmlPage = (inner) => new Response(`<html><body><script>1</script><p>${FILLER}${inner}</p></body></html>`, { headers: { 'content-type': 'text/html' } });
+const htmlPage = (inner, title = 'Untitled') => new Response(`<html><head><title>${title}</title><meta property="og:site_name" content="Pub Site"></head><body><script>1</script><p>${FILLER}${inner}</p></body></html>`, { headers: { 'content-type': 'text/html' } });
 
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  // Cited source pages: only the first reference's page really contains its quote.
+  // Retrieved source pages (reached through Google's grounding redirect, as in production).
   if (u.startsWith('https://') && !u.includes('generativelanguage.googleapis.com')) {
-    return u.endsWith('/w1000') ? htmlPage('This study found a meaningful measured effect number 1. ') : htmlPage('Unrelated text about something else entirely.');
+    const redirect = /grounding-api-redirect\/r(\d)$/.exec(u);
+    if (redirect) return new Response(null, { status: 302, headers: { location: `https://pub${redirect[1]}.org/study-${redirect[1]}` } });
+    const page = /pub(\d)\.org\/study-/.exec(u)?.[1];
+    if (page === '0') return htmlPage(SEGMENTS[0], 'Study Zero | Pub');
+    if (page === '1') return new Response('gone', { status: 404 });
+    if (page === '3') return new Response('forbidden', { status: 403 });
+    return htmlPage('Unrelated text about something else entirely.', 'Other Study');
   }
   if (!u.includes('generativelanguage.googleapis.com')) return realFetch(url, init);
   const body = JSON.parse(init.body);
@@ -68,16 +90,7 @@ globalThis.fetch = async (url, init) => {
     return { ok: false, status: 403, json: async () => ({ error: { message: 'API key not valid. Please pass a valid API key.' } }) };
   }
   if (body.tools) {
-    const refs = ['pro', 'pro', 'con', 'con'].map((stance, i) => `[REFERENCE]
-STANCE: ${stance}
-TITLE: Published study number ${i + 1} on the economics
-AUTHOR: Researcher ${i + 1}
-YEAR: 202${i}
-SOURCE: Journal ${i + 1}
-QUOTE: This study found a meaningful measured effect number ${i + 1}.
-URL: https://www.nber.org/papers/w${1000 + i}
-[/REFERENCE]`).join('\n');
-    return { ok: true, status: 200, json: async () => geminiBody(refs, [{ web: { title: 'nber.org', uri: 'https://vertexaisearch.cloud.google.com/r/1' } }]) };
+    return { ok: true, status: 200, json: async () => geminiBody(GROUNDED.text, GROUNDED.meta) };
   }
   if (body.generationConfig?.responseSchema?.properties?.rubrics) {
     return json({
@@ -299,7 +312,22 @@ test('research verifies quotes against the cited page', async () => {
   const created = await api('POST', '/api/debate/create', { resolution: 'Resolved: Parks should be free to enter for everyone', totalRounds: 2, apiKey: KEY });
   const refs = created.body.session.citations;
   assert.equal(refs[0].quoteCheck.status, 'confirmed');
-  assert.ok(['not_found', 'partial'].includes(refs[1].quoteCheck.status));
+  assert.equal(refs[0].title, 'Study Zero | Pub');
+  assert.equal(refs[0].author, 'Pub Site');
+  assert.equal(refs[0].url, 'https://pub0.org/study-0');
+  assert.equal(refs[1].quoteCheck.status, 'not_found');
+});
+
+test('dead pages are dropped, blocked pages are kept with their real URL, and no search-link stand-ins exist', async () => {
+  const created = await api('POST', '/api/debate/create', { resolution: 'Resolved: Vegetarian diets meet all human nutritional needs', totalRounds: 2, apiKey: KEY });
+  const refs = created.body.session.citations;
+  assert.equal(created.body.researchStatus, 'ok');
+  assert.ok(!refs.some((r) => r.source === 'pub1.org'), 'the 404 page is not cited');
+  const blocked = refs.find((r) => r.source === 'pub3.org');
+  assert.equal(blocked.url, 'https://pub3.org/study-3');
+  assert.ok(refs.every((r) => r.verification === 'grounded'));
+  assert.ok(!refs.some((r) => /scholar\.google/.test(r.url)));
+  assert.deepEqual(refs.map((r) => r.stance), ['pro', 'pro', 'con', 'con']);
 });
 
 test('turn/stream emits live drafts then the final persisted turn', async () => {

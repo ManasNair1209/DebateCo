@@ -26,6 +26,7 @@ class DebateCoApp {
     this.publicMode = false; // read-only shared replay (/r/:token)
     this.shareToken = null;
     this.sideTab = 'evidence';
+    this.researchStatus = 'ok';
     this.demoMode = false; // scripted replay of a preset debate (no key, no backend)
     this.adjudication = null;
     this.pastSessions = [];
@@ -560,6 +561,7 @@ class DebateCoApp {
       });
       this.sessionId = createRes.sessionId;
       this.selectedTopic.citations = createRes.session?.citations || [];
+      this.researchStatus = createRes.researchStatus || 'ok';
     } catch (apiErr) {
       if (apiErr.code === 'INVALID_API_KEY') {
         showToast('Gemini rejected that API key. Check it in AI Studio and try again.', 'error');
@@ -588,7 +590,12 @@ class DebateCoApp {
     } else {
       this.selectedTopic = { ...this.selectedTopic, turns: [], adjudication: null };
       if (this.selectedTopic.citations.length === 0) {
-        showToast('No external sources were found. Agents will argue from reasoning alone.', 'warn');
+        showToast(
+          this.researchStatus === 'failed'
+            ? 'The evidence search failed (often an API rate limit). It will be retried on the first speech; otherwise the agents argue from reasoning alone.'
+            : 'No usable sources were found for this motion, so the agents will argue from reasoning alone. Nothing is cited that could not be opened.',
+          'warn',
+        );
       }
     }
 

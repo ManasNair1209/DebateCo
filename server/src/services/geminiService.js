@@ -69,33 +69,38 @@ async function isPublicHttpsUrl(rawUrl) {
 }
 
 const MAX_PAGE_BYTES = 1.5 * 1024 * 1024;
-const MAX_REDIRECTS = 3;
+const MAX_REDIRECTS = 4;
 
 /**
- * Fetches a cited page for verification. Every hop (including redirects) must be a public
- * https host. Returns { live: true|false|null, text } where live=false means 404/410.
+ * Fetches a retrieved page for verification. Every hop (including redirects) must be a public
+ * https host. Returns { live, text, finalUrl }:
+ *  live=false  the page is gone (404/410)
+ *  live=null   unknown (bot-blocked, timeout): not penalised
+ *  finalUrl    the last public URL actually reached (so a redirect link resolves to the real page)
  */
 async function fetchPage(startUrl) {
-  if (process.env.SKIP_LINK_CHECK === '1') return { live: null, text: '' }; // offline development
+  if (process.env.SKIP_LINK_CHECK === '1') return { live: null, text: '', finalUrl: null }; // offline development
   let url = startUrl;
+  let finalUrl = null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), 7000);
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      if (!(await isPublicHttpsUrl(url))) return { live: null, text: '' };
+      if (!(await isPublicHttpsUrl(url))) return { live: null, text: '', finalUrl };
       const res = await fetch(url, {
         redirect: 'manual',
         signal: controller.signal,
-        headers: { 'User-Agent': 'DebateCo-LinkCheck/1.1', Accept: 'text/html,text/plain;q=0.9,*/*;q=0.1' },
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; DebateCo-LinkCheck/2.0)', Accept: 'text/html,text/plain;q=0.9,*/*;q=0.1' },
       });
       if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
         url = new URL(res.headers.get('location'), url).href;
         continue;
       }
-      if (res.status === 404 || res.status === 410) return { live: false, text: '' };
-      if (!res.ok) return { live: null, text: '' };
+      finalUrl = url;
+      if (res.status === 404 || res.status === 410) return { live: false, text: '', finalUrl };
+      if (!res.ok) return { live: null, text: '', finalUrl };
       const type = res.headers.get('content-type') || '';
-      if (!/text\/(html|plain)|xml/i.test(type) || !res.body) return { live: true, text: '' }; // PDFs etc.: reachable, not checkable
+      if (!/text\/(html|plain)|xml/i.test(type) || !res.body) return { live: true, text: '', finalUrl }; // PDFs etc.
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -108,11 +113,11 @@ async function fetchPage(startUrl) {
         text += decoder.decode(value, { stream: true });
       }
       reader.cancel().catch(() => {});
-      return { live: true, text };
+      return { live: true, text, finalUrl };
     }
-    return { live: null, text: '' };
+    return { live: null, text: '', finalUrl };
   } catch {
-    return { live: null, text: '' }; // do not penalise flaky publishers
+    return { live: null, text: '', finalUrl };
   } finally {
     clearTimeout(timer);
   }
@@ -125,22 +130,33 @@ const RESEARCH_CACHE_MAX = 100;
 const researchCache = new Map();
 const cacheKey = (resolution) => resolution.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/**
+ * Evidence = pages Google Search really retrieved. Each is resolved through its redirect, fetched,
+ * and the claimed finding is compared with the page text. Dead pages (404/410) are dropped; there
+ * is no model-written URL and no search-link stand-in.
+ */
 async function researchDebateEvidence({ apiKey, resolution }) {
   const hit = researchCache.get(cacheKey(resolution));
   if (hit && hit.expires > Date.now()) return structuredClone(hit.refs);
 
   const { core, client, models } = await makeClient(apiKey);
-  const found = await core.researchEvidence({ client, resolution, models });
-  const refs = await Promise.all(found.map(async (ref) => {
-    if (/^https:\/\/scholar\.google\./.test(ref.url)) return ref;
-    const { live, text } = await fetchPage(ref.url);
-    if (live === false) {
-      return core.normalizeCitation({ ...ref, verification: 'unverified', url: core.scholarUrl(ref.title, ref.author) });
-    }
-    // Quote verification: does the page actually say what the citation claims?
-    const quoteCheck = text ? core.checkQuoteAgainstText(ref.quote, core.htmlToText(text)) : { status: 'unchecked', coverage: 0, numbersMissing: [] };
-    return { ...ref, quoteCheck };
-  }));
+  const refs = await core.researchEvidence({
+    client,
+    resolution,
+    models,
+    enrich: async (candidate) => {
+      const { live, text, finalUrl } = await fetchPage(candidate.uri);
+      if (live === false) return { dead: true };
+      const usableUrl = finalUrl && !/vertexaisearch\.cloud\.google\.com/.test(finalUrl) ? finalUrl : null;
+      if (!text) return { finalUrl: usableUrl };
+      return {
+        finalUrl: usableUrl,
+        title: core.htmlToTitle(text) || null,
+        siteName: core.htmlSiteName(text) || null,
+        quoteCheck: core.checkQuoteAgainstText(candidate.segment, core.htmlToText(text)),
+      };
+    },
+  });
 
   if (refs.length > 0) {
     if (researchCache.size >= RESEARCH_CACHE_MAX) researchCache.delete(researchCache.keys().next().value);

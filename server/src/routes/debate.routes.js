@@ -143,11 +143,14 @@ router.post('/create', requireAuth, startLimiter, async (req, res, next) => {
 
     let finalCitations = Array.isArray(citations) ? await sanitizeClientCitations(citations) : [];
     let researched = finalCitations.length > 0;
+    let researchStatus = researched ? 'ok' : 'empty';
     if (finalCitations.length === 0) {
       try {
         finalCitations = await researchDebateEvidence({ apiKey, resolution: resolution.trim() });
         researched = true;
+        researchStatus = finalCitations.length ? 'ok' : 'empty';
       } catch (err) {
+        researchStatus = 'failed';
         if (err.code === 'INVALID_API_KEY') return res.status(400).json({ error: err.code, message: err.message });
         console.warn('Evidence research on create failed (will retry on first turn):', err.message);
       }
@@ -182,7 +185,7 @@ router.post('/create', requireAuth, startLimiter, async (req, res, next) => {
     }
     await db.collection('users').doc(req.user.uid).set({ totalDebates: FieldValue.increment(1) }, { merge: true });
 
-    res.status(201).json({ sessionId, session: { ...session, createdAt: undefined, updatedAt: undefined } });
+    res.status(201).json({ sessionId, researchStatus, session: { ...session, createdAt: undefined, updatedAt: undefined } });
   } catch (err) { next(err); }
 });
 

@@ -104,7 +104,7 @@ const gates = [
   ['Injected-citation fallback ≤ 25%', rows.every((r) => r.injected <= 25)],
   ['Average novelty ≥ 0.6', rows.every((r) => r.novelty >= 0.6)],
   ['AI judge produced the verdict', rows.every((r) => r.judge === 'ai')],
-  ['Speech length 90–230 words on average', rows.every((r) => r.words >= 90 && r.words <= 230)],
+  ['Speech length 40–130 words on average', rows.every((r) => r.words >= 40 && r.words <= 130)],
 ];
 for (const [name, ok] of gates) console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
 process.exit(gates.every(([, ok]) => ok) ? 0 : 1);

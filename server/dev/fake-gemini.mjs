@@ -16,7 +16,7 @@ let n = 0;
 
 let streaming = false;
 
-const reply = (res, text, groundingChunks = []) => {
+const reply = (res, text, groundingMetadata = {}) => {
   if (streaming) {
     // Server-Sent Events, a few characters at a time, to exercise live drafts.
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -33,7 +33,7 @@ const reply = (res, text, groundingChunks = []) => {
     return undefined;
   }
   res.writeHead(200, { 'Content-Type': 'application/json' });
-  return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP', groundingMetadata: { groundingChunks } }] }));
+  return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP', groundingMetadata }] }));
 };
 
 http.createServer((req, res) => {
@@ -46,9 +46,20 @@ http.createServer((req, res) => {
     const props = body.generationConfig?.responseSchema?.properties;
 
     if (body.tools) {
-      const refs = [['pro', 'nber.org'], ['pro', 'oecd.org'], ['pro', 'example-journal.test'], ['con', 'brookings.edu'], ['con', 'worldbank.org'], ['con', 'unretrieved-site.test']]
-        .map(([stance, host], i) => `[REFERENCE]\nSTANCE: ${stance}\nTITLE: Measured outcomes of the policy in study ${i + 1}\nAUTHOR: Research Team ${i + 1}\nYEAR: 20${20 + i}\nSOURCE: ${host}\nQUOTE: The study reports a measurable ${stance === 'pro' ? 'improvement' : 'cost'} in observed outcomes (finding ${i + 1}).\nURL: https://${host}/paper-${i + 1}\n[/REFERENCE]`).join('\n');
-      return reply(res, refs, [{ web: { title: 'nber.org' } }, { web: { title: 'oecd.org' } }, { web: { title: 'brookings.edu' } }]);
+      const findings = [
+        ['pro', 'nber.org', 'A large trial reported that recipients sustained labour participation over two years.'],
+        ['pro', 'oecd.org', 'Cross-country data link the policy to measurable gains in household stability.'],
+        ['pro', 'who.int', 'Health surveys associate the programme with lower reported stress among participants.'],
+        ['con', 'brookings.edu', 'Fiscal modelling suggests the costs would exceed projections without offsetting taxes.'],
+        ['con', 'worldbank.org', 'Implementation reviews found administrative capacity limited the intended benefits.'],
+        ['con', 'imf.org', 'Macroeconomic simulations show upward inflation pressure under universal payments.'],
+      ];
+      const section = (stance) => findings.filter((f) => f[0] === stance).map((f) => `- ${f[2]}`).join('\n');
+      const text = `AFFIRMATIVE EVIDENCE\n${section('pro')}\nNEGATIVE EVIDENCE\n${section('con')}\n`;
+      return reply(res, text, {
+        groundingChunks: findings.map((f, i) => ({ web: { uri: `https://vertexaisearch.cloud.google.com/grounding-api-redirect/dev${i}`, title: f[1] } })),
+        groundingSupports: findings.map((f, i) => ({ segment: { text: f[2] }, groundingChunkIndices: [i] })),
+      });
     }
     if (props?.rubrics) {
       return reply(res, JSON.stringify({
